@@ -32,6 +32,25 @@ FFMPEG = KIT['ffmpeg']
 DXVK = KIT.get('dxvk')
 
 
+def parallel_args(jobs):
+    """The jobs option of a build command.
+
+    Under the launcher's worker monitor (PORT_WORKERS_AUTO=1 and a jobserver in MAKEFLAGS; port-installer's
+    setup/port_workers.py) there is none: Ninja takes its jobs from the jobserver, which the monitor moves with the
+    free RAM and the CPU. Otherwise it is the number given."""
+    if os.environ.get('PORT_WORKERS_AUTO') == '1' and 'jobserver-auth' in os.environ.get('MAKEFLAGS', ''):
+        return []
+    return ['--parallel', str(jobs)]
+
+
+def env_jobs():
+    """PORT_JOBS: the number of jobs the launcher's setup chose (0 when it is not set)."""
+    try:
+        return max(0, int(os.environ.get('PORT_JOBS', '0')))
+    except ValueError:
+        return 0
+
+
 def run(args, cwd, env):
     print('Running:', ' '.join(map(str, args)), flush=True)
     subprocess.run(list(map(str, args)), cwd=cwd, env=env, check=True)
@@ -199,7 +218,7 @@ def main():
     parser.add_argument('--vkd3d-dir', type=Path, help='Linux, macOS: vkd3d prefix with libvkd3d-shader 1.19+ (lib/pkgconfig)')
     parser.add_argument('--dxmt-dir', type=Path, help='macOS: DXMT prefix from tools/macos/build-deps.sh')
     parser.add_argument('--reuse-generated', action='store_true', help='Skip the translation step after a completed one')
-    parser.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    parser.add_argument('--jobs', type=int, default=env_jobs() or max(1, (os.cpu_count() or 4) - 2))
     args = parser.parse_args()
     if MACOS and platform.machine() != 'x86_64':
         raise ValueError('macOS: run this as x86-64: arch -x86_64 /usr/local/bin/python3 tools/build_local.py ...')
@@ -247,7 +266,7 @@ def main():
          *(['-DDXVK_DIR=' + prepare_dxvk(local).as_posix()] if DXVK and os.name == 'nt' else []),
          *(['-DDXMT_DIR=' + args.dxmt_dir.resolve().as_posix(), '-DCMAKE_OSX_ARCHITECTURES=x86_64'] if MACOS else []),
          *(['-DDXVK_NATIVE_DIR=' + args.dxvk_native_dir.resolve().as_posix()] if os.name != 'nt' and not MACOS else [])], local, env)
-    run([cmake, '--build', build, '--parallel', str(args.jobs), '--target', KIT['target'], *KIT.get('extra_targets', [])], local, env)
+    run([cmake, '--build', build, *parallel_args(args.jobs), '--target', KIT['target'], *KIT.get('extra_targets', [])], local, env)
     # The port renders and plays audio natively: never ship the SDK's GPU emulation plugin next to it.
     for plugin in [*build.glob('rexgpu-*'), *build.glob('librexgpu-*')]:
         plugin.unlink()

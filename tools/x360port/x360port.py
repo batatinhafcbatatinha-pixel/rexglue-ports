@@ -65,6 +65,25 @@ class Port:
         self.exe = self.build / (NAME + EXE)
 
 
+def parallel_args(jobs):
+    """The jobs option of a build command.
+
+    Under the launcher's worker monitor (PORT_WORKERS_AUTO=1 and a jobserver in MAKEFLAGS; port-installer's
+    setup/port_workers.py) there is none: Ninja takes its jobs from the jobserver, which the monitor moves with the
+    free RAM and the CPU. Otherwise it is the number given."""
+    if os.environ.get('PORT_WORKERS_AUTO') == '1' and 'jobserver-auth' in os.environ.get('MAKEFLAGS', ''):
+        return []
+    return ['--parallel', str(jobs)]
+
+
+def env_jobs():
+    """PORT_JOBS: the number of jobs the launcher's setup chose (0 when it is not set)."""
+    try:
+        return max(0, int(os.environ.get('PORT_JOBS', '0')))
+    except ValueError:
+        return 0
+
+
 def log(msg):
     print(msg, flush=True)
 
@@ -146,7 +165,7 @@ def step_sdkvk(port, args):
          '-DCMAKE_CXX_STANDARD=23', '-DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo',
          '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
          '-DREXGLUE_USE_VULKAN=ON', '-DREXGLUE_USE_D3D12=ON'])
-    run(['cmake', '--build', build, '--config', 'RelWithDebInfo', '--parallel', str(args.jobs)])
+    run(['cmake', '--build', build, '--config', 'RelWithDebInfo', *parallel_args(args.jobs)])
     run(['cmake', '--install', build, '--config', 'RelWithDebInfo', '--prefix', prefix])
     # The codegen tool ships in Release only and does not depend on the renderer: the downloaded SDK's (same commit).
     step_sdk(port, args)
@@ -519,7 +538,7 @@ def step_compile(port, args):
          '-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=' + port.build.as_posix()])
     # Which SDK this build links (play passes the Vulkan choice only to a runtime that has it).
     (port.build / 'sdk-prefix.txt').write_text(str(build_prefix()) + '\n', encoding='utf-8')
-    run(['cmake', '--build', port.build, '--parallel', str(args.jobs), '--target', NAME])
+    run(['cmake', '--build', port.build, *parallel_args(args.jobs), '--target', NAME])
     step_scan(port, args)
 
 
@@ -573,7 +592,7 @@ def step_scan(port, args):
             break
         log(f'- scan: {len(ends)} function(s) ended before their own branches; extended, translating again')
         set_function_ends(port.manifest, ends)
-    run(['cmake', '--build', port.build, '--parallel', str(args.jobs), '--target', NAME])
+    run(['cmake', '--build', port.build, *parallel_args(args.jobs), '--target', NAME])
 
 
 def function_ends_to_extend(port):
@@ -782,7 +801,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('step', choices=STEPS)
     ap.add_argument('--port', default='.')
-    ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument('--jobs', type=int, default=env_jobs() or max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument('--force', action='store_true')
     # play: any other option goes to the game (e.g. --fullscreen=true).
     args, args.extra = ap.parse_known_args()
