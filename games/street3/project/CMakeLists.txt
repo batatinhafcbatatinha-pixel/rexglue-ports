@@ -13,6 +13,12 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src ${PORTS_SHARED}/src ${PORTS_
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# port_input (third_party/port_input): the sound output the player chose in the launcher. Compiled as C++:
+# these projects enable no C compiler.
+set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
+include_directories(${PORT_INPUT_DIR})
+set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
+
 include(generated/rexglue.cmake)
 
 # Sources
@@ -33,6 +39,7 @@ set(FIFASTREET3_SOURCES
     src/native/xenos_hlsl.cpp
     ${PORTS_SHARED}/src/native_audio/xma_engine.cpp
     ${PORTS_SHARED}/src/native_audio/audio_system.cpp
+    ${PORT_INPUT_DIR}/port_input.c
     ${PORTS_SHARED}/src/native_audio/audio_exports.cpp
 )
 

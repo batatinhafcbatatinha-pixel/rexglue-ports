@@ -29,6 +29,7 @@
 #include <rex/system/xmemory.h>
 #include <rex/system/xthread.h>
 
+#include "port_input.h"
 #include "xma_engine.h"
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
@@ -58,6 +59,27 @@ inline float BeFloat(const uint8_t* p) {
   float f;
   std::memcpy(&f, &v, 4);
   return f;
+}
+
+// The sound output the player chose in the launcher (port_input reads input.ini); the system default when none is
+// chosen or it is not connected.
+SDL_AudioDeviceID ChosenPlaybackDevice() {
+  const char* chosen = port_input_audio_output(nullptr);
+  SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+  int count = 0;
+  if (!*chosen) return id;
+  if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+    for (int i = 0; i < count; i++) {
+      if (port_input_audio_is(chosen, SDL_GetAudioDeviceName(ids[i]))) {
+        id = ids[i];
+        break;
+      }
+    }
+    SDL_free(ids);
+  }
+  if (id == SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)
+    REXLOG_WARN("[native-audio] chosen output '{}' not found, using the default", chosen);
+  return id;
 }
 
 }  // namespace
@@ -103,7 +125,11 @@ bool NativeAudioSystem::OpenDevice() {
     return false;
   }
   sdl_audio_ = true;
-  device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
+  const SDL_AudioDeviceID chosen = ChosenPlaybackDevice();
+  device_ = SDL_OpenAudioDevice(chosen, nullptr);
+  // A chosen device that does not open falls back to the default rather than silence.
+  if (!device_ && chosen != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)
+    device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
   if (!device_) {
     REXLOG_ERROR("[native-audio] unable to open the playback device: {}", SDL_GetError());
     return false;

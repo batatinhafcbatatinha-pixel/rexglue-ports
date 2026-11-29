@@ -13,6 +13,12 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# port_input (third_party/port_input): the sound output the player chose in the launcher. Compiled as C++:
+# these projects enable no C compiler.
+set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
+include_directories(${PORT_INPUT_DIR})
+set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
+
 include(generated/rexglue.cmake)
 
 # Optional local codegen with the documented GapFill performance patch.
@@ -42,6 +48,7 @@ set(COPA2014_SOURCES
     ${PORTS_SHARED}/src/native/shader_translator.cpp
     ${PORTS_SHARED}/src/native/texture_loader.cpp
     ${PORTS_SHARED}/src/native/native_audio.cpp
+    ${PORT_INPUT_DIR}/port_input.c
     src/diag_hooks.cpp
 )
 

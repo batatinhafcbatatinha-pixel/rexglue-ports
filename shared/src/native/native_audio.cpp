@@ -61,6 +61,7 @@ extern "C" {
 #include <rex/system/xthread.h>
 
 #include "guest_device.h"
+#include "port_input.h"
 #if PORT_GAME == PORT_GAME_COPA2014
 #include "copa_audio.h"
 #elif PORT_GAME == PORT_GAME_WC2010
@@ -748,6 +749,47 @@ XMA_CONTEXT_DATA LoadContext(uint8_t* base, uint32_t guest) { return XMA_CONTEXT
 XMA_CONTEXT_DATA LoadContext(uint8_t* base, uint32_t guest) { return XMA_CONTEXT_DATA(street4::GuestPtr(base, guest)); }
 #endif /* PORT_GAME */
 
+// The sound output the player chose in the launcher (port_input reads input.ini); the system
+// default when none is chosen or it is not connected.
+#ifdef _WIN32
+const wchar_t* ChosenOutputDevice() {
+  const char* chosen = port_input_audio_output(nullptr);
+  const wchar_t* id = port_input_audio_endpoint(nullptr, 0);
+  const bool found = id != nullptr;
+#else
+SDL_AudioDeviceID ChosenOutputDevice() {
+  const char* chosen = port_input_audio_output(nullptr);
+  SDL_AudioDeviceID id = SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+  int count = 0;
+  if (*chosen) {
+    if (SDL_AudioDeviceID* ids = SDL_GetAudioPlaybackDevices(&count)) {
+      for (int i = 0; i < count; ++i) {
+        if (port_input_audio_is(chosen, SDL_GetAudioDeviceName(ids[i]))) {
+          id = ids[i];
+          break;
+        }
+      }
+      SDL_free(ids);
+    }
+  }
+  const bool found = id != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK;
+#endif
+#if PORT_GAME == PORT_GAME_COPA2014
+  const char* game = "copa";
+#elif PORT_GAME == PORT_GAME_WC2010
+  const char* game = "wc2010";
+#else /* street4 */
+  const char* game = "street4";
+#endif /* PORT_GAME */
+  if (found)
+    REXLOG_INFO("{} audio: output device '{}' (chosen in the launcher)", game, chosen);
+  else if (*chosen)
+    REXLOG_WARN("{} audio: output device '{}' not found, using the default", game, chosen);
+  else
+    REXLOG_INFO("{} audio: output device: system default", game);
+  return id;
+}
+
 // ------------------------------------------------------------------------ render driver
 class RenderDriver {
  public:
@@ -824,7 +866,11 @@ class RenderDriver {
 #ifndef _WIN32
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return false;
     SDL_AudioSpec spec{SDL_AUDIO_F32, 2, 48000};
-    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    // A chosen device that does not open falls back to the default rather than silence.
+    const SDL_AudioDeviceID device = ChosenOutputDevice();
+    stream_ = SDL_OpenAudioDeviceStream(device, &spec, nullptr, nullptr);
+    if (!stream_ && device != SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK)
+      stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
     if (!stream_) return false;
     if (!SDL_ResumeAudioStreamDevice(stream_)) {
       SDL_DestroyAudioStream(stream_);
@@ -835,7 +881,12 @@ class RenderDriver {
 #else
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     if (FAILED(XAudio2Create(&xaudio_, 0, XAUDIO2_DEFAULT_PROCESSOR))) return false;
-    if (FAILED(xaudio_->CreateMasteringVoice(&master_))) return false;
+    // A chosen device that no longer opens falls back to the default rather than silence.
+    const wchar_t* device = ChosenOutputDevice();
+    if (FAILED(xaudio_->CreateMasteringVoice(&master_, XAUDIO2_DEFAULT_CHANNELS, XAUDIO2_DEFAULT_SAMPLERATE, 0,
+                                              device)) &&
+        (!device || FAILED(xaudio_->CreateMasteringVoice(&master_))))
+      return false;
     WAVEFORMATEX f{};
     f.wFormatTag = WAVE_FORMAT_IEEE_FLOAT;
     f.nChannels = 2;
