@@ -60,7 +60,7 @@ python tools/build_local.py --game-files game_files --llvm-dir "C:\Program Files
 python tools/play.py --game-files game_files
 ```
 
-`build_local.py` validates your files, downloads the pinned ReXGlue SDK nightly (`0.10.0.24-dev.gbd833a2`, SHA-256 checked) with its small FPSCR patch, the FFmpeg headers matching the SDK's `libavcodec` and DXVK, translates your `default.xex` into private C++ under `.local/` and compiles the port. `--reuse-generated` skips the translation on later builds. The author's own pipeline (`build-madagascar.cmd`, `scripts/pipeline.py`) expects a shared workspace and is not needed.
+`build_local.py` validates your files, downloads the pinned ReXGlue SDK release (`v0.10.1`, SHA-256 checked) with its small FPSCR patch, the FFmpeg headers matching the SDK's `libavcodec` and DXVK, translates your `default.xex` into private C++ under `.local/` and compiles the port. `--reuse-generated` skips the translation on later builds. The author's own pipeline (`build-madagascar.cmd`, `scripts/pipeline.py`) expects a shared workspace and is not needed.
 
 ### Linux
 

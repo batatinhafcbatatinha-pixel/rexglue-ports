@@ -93,7 +93,7 @@ python tools/build_local.py --game-files game_files --llvm-dir "C:\Program Files
 python tools/play.py --game-files game_files
 ```
 
-`build_local.py` validates your files, downloads the pinned ReXGlue SDK nightly (`0.10.0.24-dev.gbd833a2`, SHA-256 checked) and applies the FPSCR patch in `patches/`, downloads the FFmpeg headers matching the SDK's `libavcodec`, translates both modules into private C++ under `.local/`, compiles the port and removes any GPU emulation plugin from the output. The translation of the 29 MB game library is large: expect a long first build and several GB of disk space in `.local/`.
+`build_local.py` validates your files, downloads the pinned ReXGlue SDK release (`v0.10.1`, SHA-256 checked) and applies the FPSCR patch in `patches/`, downloads the FFmpeg headers matching the SDK's `libavcodec`, translates both modules into private C++ under `.local/`, compiles the port and removes any GPU emulation plugin from the output. The translation of the 29 MB game library is large: expect a long first build and several GB of disk space in `.local/`.
 
 ### Linux
 

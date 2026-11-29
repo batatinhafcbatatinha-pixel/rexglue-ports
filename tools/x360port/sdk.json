@@ -1,8 +1,8 @@
 {
   "sdk": {
-    "version": "0.10.0.24-dev.gbd833a2 (nightly 2026-10-02)",
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/nightly-20261002-bd833a2a/rexglue-sdk-0.10.0.24-dev.gbd833a2-win-amd64.zip",
-    "sha256": "1e19d7ec9be0d9d7e1a0088a34a33b068d4dea520181e81318528ef3b37627e7",
+    "version": "0.10.1 (release v0.10.1, commit bd833a2)",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-win-amd64.zip",
+    "sha256": "26dbcd19e6976a7ad349917bffc58c1a0f21ad43d71a963d16b623c8e70d1f4d",
     "folder": "win-amd64",
     "patches": [
       {
@@ -14,13 +14,13 @@
     ]
   },
   "sdk_linux": {
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/nightly-20261002-bd833a2a/rexglue-sdk-0.10.0.24-dev.gbd833a2-linux-amd64.zip",
-    "sha256": "0a56565221a4e75f91fc71f787d9299a0d0298127b970c8a88a292f8d3a3befe",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip",
+    "sha256": "4a6feb3da8d4dbb49fe21434a623de6d02961d9d0c9be5ccbaadb808aca2a11b",
     "folder": "linux-amd64"
   },
   "sdk_mac": {
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/nightly-20261002-bd833a2a/rexglue-sdk-0.10.0.24-dev.gbd833a2-mac-amd64.zip",
-    "sha256": "17bdcebef6083b0cf01fede41fa5603d2d4c5f3049f675a02f20daa3532bc2a3",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-mac-amd64.zip",
+    "sha256": "966140fb56d4e59407b6c036724ad563f517d4e5236180b1b02c2b4fe6fc74f8",
     "folder": "mac-amd64"
   },
   "sdk_source": {

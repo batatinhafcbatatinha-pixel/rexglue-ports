@@ -28,6 +28,7 @@ import os
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -197,8 +198,12 @@ def step_sdk(port, args):
         if not archive.is_file():
             log('Downloading the ReXGlue SDK ' + SDK['version'])
             archive.parent.mkdir(parents=True, exist_ok=True)
-            with urllib.request.urlopen(urllib.request.Request(SDK['url'], headers={'User-Agent': 'x360port'}), timeout=600) as r:
-                archive.write_bytes(r.read())
+            try:
+                with urllib.request.urlopen(urllib.request.Request(SDK['url'], headers={'User-Agent': 'x360port'}), timeout=600) as r:
+                    archive.write_bytes(r.read())
+            except urllib.error.HTTPError as error:
+                raise SystemExit(f"{SDK['url']}: HTTP {error.code}. The SDK pinned in {HERE / 'sdk.json'} is no longer "
+                                 'available; update its url and sha256 (python tools/check_pins.py checks every pin)')
         if hashlib.sha256(archive.read_bytes()).hexdigest() != SDK['sha256']:
             archive.unlink()
             raise SystemExit('ReXGlue SDK download damaged or changed (SHA-256 mismatch); run Setup again')

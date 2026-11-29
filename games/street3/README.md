@@ -92,7 +92,7 @@ python tools/play.py --game-files game_files
 `build_local.py`:
 
 1. validates your files;
-2. downloads the pinned ReXGlue SDK nightly (`0.10.0.24-dev.gbd833a2`, SHA-256 checked) and applies the small FPSCR patch in `patches/`;
+2. downloads the pinned ReXGlue SDK release (`v0.10.1`, SHA-256 checked) and applies the small FPSCR patch in `patches/`;
 3. downloads the public FFmpeg headers matching the SDK's prebuilt `libavcodec` (LGPL-2.1);
 4. translates your `default.xex` into private C++ under `.local/`;
 5. compiles the port and removes any GPU emulation plugin from the output folder.

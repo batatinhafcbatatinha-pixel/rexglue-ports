@@ -14,6 +14,7 @@ import subprocess
 import platform
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -60,8 +61,14 @@ def download(url, destination, sha256):
     if not destination.is_file():
         print('Downloading', url, flush=True)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with urllib.request.urlopen(url) as response:
-            payload = response.read()
+        try:
+            with urllib.request.urlopen(url) as response:
+                payload = response.read()
+        except urllib.error.HTTPError as error:
+            # A pinned download that is gone (e.g. a deleted nightly): say which file pins it.
+            raise ValueError(f'{url}: HTTP {error.code}. The download pinned in {ROOT / "kit.json"} is no longer '
+                             'available; update its url and sha256 (python tools/check_pins.py at the repository '
+                             'root checks every pin)') from error
         destination.write_bytes(payload)
     if sha256 and hashlib.sha256(destination.read_bytes()).hexdigest() != sha256:
         destination.unlink()
