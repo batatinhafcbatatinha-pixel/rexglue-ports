@@ -1,5 +1,7 @@
 # rexglue-ports
 
+**English** | [Português (Brasil)](docs/README.pt-BR.md)
+
 **Download:** [Windows](https://github.com/batatinhafcbatatinha-pixel/rexglue-ports/releases/latest/download/rexglue-ports-windows.zip) (source + `Launcher.exe`: unzip, open `Launcher.exe`) · [Linux](https://github.com/batatinhafcbatatinha-pixel/rexglue-ports/releases/latest/download/rexglue-ports-linux.zip) · [macOS](https://github.com/batatinhafcbatatinha-pixel/rexglue-ports/releases/latest/download/rexglue-ports-macos.zip) (source only, LF line endings, no launcher: build as [docs/LINUX_MACOS.md](docs/LINUX_MACOS.md) says; the macOS build files are untested).
 
 Native PC ports of Xbox 360 games, **built from your own disc** on top of the
