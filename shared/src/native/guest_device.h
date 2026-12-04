@@ -1,3 +1,4 @@
+#include <rex/memory/mapped_ptr.h>
 #include "port_game.h"
 // Layout of the game's Direct3D device (the XDK D3D library statically linked into
 #if PORT_GAME == PORT_GAME_COPA2014
@@ -54,10 +55,10 @@ inline uint16_t LoadBE16(const void* p) {
   return rex::byte_swap(v);
 }
 
-// Host pointer of a guest virtual address. The 0xE0000000+ physical view is mapped with a
-// 4 KB host offset (same rule as REX_PHYS_HOST_OFFSET in the generated code).
+// Host pointer of a guest virtual address. The SDK says whether the 0xE0000000+ physical view needs
+// a 4 KB offset added in code on this host (SDK 0.12: only hosts with pages above 4 KB).
 inline uint8_t* GuestPtr(uint8_t* base, uint32_t address) {
-  return base + address + (address >= 0xE0000000u ? 0x1000u : 0u);
+  return base + address + rex::memory::detail::PhysicalHostOffset(address);
 }
 
 // Plausible guest object/data pointer (not null, not in the first 64 KB).

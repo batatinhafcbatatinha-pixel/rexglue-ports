@@ -5,6 +5,7 @@
 #include "pc_settings.h"
 
 #include <rex/settings_registry.h>
+#include <rex/platform/file.h>
 #include <rex/logging/log_category.h>
 
 #include <algorithm>
@@ -138,7 +139,7 @@ void LoadTheme(pcs::Theme& theme) {
       if (const char* env = std::getenv("PCS_S3_ROOT"); env && *env)
         root = std::filesystem::u8path(env);
       else
-        root = "D:/FIFA-Street3-game";
+        root = rex::platform::GetExecutableFolder() / "game";
     }
     pcs::ThemeFont body, title;
     Require(LoadFontFile(root, "data/fonts/ITC Avant Garde Pro Demi 22.fnt", body));

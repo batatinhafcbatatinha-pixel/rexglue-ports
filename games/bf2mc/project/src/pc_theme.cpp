@@ -1,7 +1,7 @@
 // BF2 menu assets are decoded from the user's disc archive; no game data is shipped here.
 #include "pc_settings.h"
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/settings_registry.h>
+#include <rex/logging/log_category.h>
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -161,7 +161,8 @@ pcs::ThemeImage Texture(View src) {
 
 void LoadTheme(pcs::Theme& theme) {
   try {
-    auto root=rex::cvar::GetFlagByName("game_data_root");
+    auto setting = REX_SETTINGS().Find("title.game_root");
+    auto root = setting ? (*setting)->GetText() : std::string{};
     Require(!root.empty());
     std::ifstream f(std::filesystem::u8path(root)/"Data1.viv",std::ios::binary);
     Require(bool(f)); f.seekg(0,std::ios::end);auto file_size=f.tellg();f.seekg(0);

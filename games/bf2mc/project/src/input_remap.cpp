@@ -6,7 +6,7 @@
 //   RT fire, LT lower stance (crouch / prone), LB raise stance / jump, RB (hold) + right stick
 //   weapon select, R3 scope zoom (toggle), A use / enter vehicle, B reload, X hotswap,
 //   Y change seat / call troops, L3 sprint, D-pad team radio.
-// Modern layout, after Battlefield 6's default (physical button -> original buttons):
+// Modern shooter layout (physical button -> original buttons):
 //   LT (hold) aim  -> R3 taps until the weapon's zoom index matches LT
 //   RT fire -> RT          A jump -> LB (crouched / prone: stands up one step)
 //   B tap crouch / stand, B hold prone -> LT / LB taps from the tracked stance
@@ -35,7 +35,7 @@
 // yaw, clamps pitch and builds the view from it. While mouse look is in charge the SDK's own
 // mouse look is switched off and the pointer is captured here, only during gameplay.
 
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -51,14 +51,15 @@
 #include "native_gpu/native_gpu.h"
 #include "pc_settings.h"
 
-#include <rex/cvar.h>
-#include <rex/hook.h>
-#include <rex/input/mnk/mnk_input_driver.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <rex/ppc/hook.h>
+#include <rex/hid/input_system.h>
+#include <rex/input_keys.h>
+#include <rex/logging/log_category.h>
+#include <rex/module.h>
+#include <rex/setting.h>
+#include <rex/settings_registry.h>
 #include <rex/ui/ui_event.h>
-#include <rex/ui/window.h>
-#include <rex/ui/windowed_app_context.h>
+#include <rex/ui/ui_system.h>
 
 #include <algorithm>
 #include <atomic>
@@ -68,15 +69,26 @@
 #include <cstring>
 #include <mutex>
 
-REXCVAR_DECLARE(bool, mnk_mode);
-
-REXCVAR_DEFINE_BOOL(bf2_modern_controls, true, "Input",
-                    "Modern Battlefield controller layout in game (LT aim, A jump, B crouch, X reload)");
-REXCVAR_DEFINE_BOOL(bf2_mouse_look, true, "Input",
-                    "Mouse turns the camera directly in game (needs mnk_mode)");
-REXCVAR_DEFINE_DOUBLE(bf2_mouse_sensitivity, 1.0, "Input", "Mouse look sensitivity")
-    .range(0.05, 20.0);
-REXCVAR_DEFINE_BOOL(bf2_mouse_invert, false, "Input", "Invert mouse pitch");
+// The port's input options: --port.modern_controls, --port.mouse_look, --port.mouse_sensitivity,
+// --port.mouse_invert (registered by RegisterInputSettings, from the app's OnConfigure).
+class PortInputSettings final : public rex::SettingOwner {
+ public:
+  PortInputSettings() : SettingOwner("port") {}
+  REX_SETTING(bool, modern_controls, true,
+              "Modern controller layout in game (LT aim, A jump, B crouch, X reload)");
+  REX_SETTING(bool, mouse_look, true, "Mouse turns the camera directly in game (needs hid.mnk_mode)");
+  REX_SETTING(rex::f64, mouse_sensitivity, 1.0, "Mouse look sensitivity", rex::Range{0.05, 20.0});
+  REX_SETTING(bool, mouse_invert, false, "Invert mouse pitch");
+};
+PortInputSettings& InputOptions() {
+  static PortInputSettings settings;
+  return settings;
+}
+rex::hid::IInputSystem* Input() { return REX_INTERFACE(rex::hid::IInputSystem); }
+bool MnkMode() {
+  auto* input = Input();
+  return input && input->GetSettings().mnk_mode.Get();
+}
 
 namespace {
 
@@ -183,17 +195,12 @@ void SetStance(PadState& p, int want) {
 // Radians per mouse count at sensitivity 1 and the game's default look multipliers.
 constexpr double kRadPerCount = 0.0011;
 
-rex::ui::Window* g_window = nullptr;
 HWND g_hwnd = nullptr;
-std::mutex g_mouse_mu;
-double g_mouse_dx = 0, g_mouse_dy = 0;   // counts not yet applied (g_mouse_mu)
-bool g_relative = false;                 // UI thread: pointer locked (dx/dy valid)
-int32_t g_prev_x = 0, g_prev_y = 0;      // UI thread: without a pointer lock
 std::atomic<bool> g_captured{false};     // pointer held by the mouse look
+rex::ScopeGuard g_ui_listener;           // the key listener on the UI system
 std::atomic<bool> g_mouse_to_stick{false};  // RB held: the mouse picks a weapon (right stick)
 double g_pick_x = 0, g_pick_y = 0;       // game thread: weapon-pick direction
 bool g_want_capture = false;             // game thread: last request
-Clock::time_point g_last_poll;           // game thread
 
 // Zoom index of the player's weapon (0 = not zoomed), or -1 when the soldier controller isn't
 // running (vehicles, menus).
@@ -207,124 +214,66 @@ int PlayerZoomIndex(uint8_t* base) {
   return index < 16 ? int(index) : -1;
 }
 
-bool MouseLookOn() { return REXCVAR_GET(bf2_mouse_look) && REXCVAR_GET(mnk_mode); }
+bool MouseLookOn() { return InputOptions().mouse_look.Get() && MnkMode(); }
 
-class MouseListener final : public rex::ui::WindowInputListener {
+// F12: frame capture for renderer debugging (native_gpu: captures/<time>/ next to the exe). The test taps
+// (TestMenuTaps): keys that press pad buttons in the menus.
+class KeyListener final : public rex::ui::IUIEventListener {
  public:
-  // F12: frame capture for renderer debugging (native_gpu: captures/<time>/ next to the exe).
-  void OnKeyDown(rex::ui::KeyEvent& e) override {
-    if (TestMenuTaps() && g_test_menu && !e.prev_state() && !pcs::MenuOpen() &&
-        REXCVAR_GET(mnk_mode) && !e.is_alt_pressed() && !e.is_ctrl_pressed()) {
-      uint16_t tap=0;
-      switch(int(e.virtual_key())) {
-        case VK_RETURN: tap=kStart; break;
-        case VK_SPACE: tap=kA; break;
-        case VK_BACK: tap=kB; break;
-        case VK_UP: tap=kDpadUp; break;
-        case VK_DOWN: tap=kDpadDown; break;
-        case VK_LEFT: tap=kDpadLeft; break;
-        case VK_RIGHT: tap=kDpadRight; break;
+  void OnUIEvent(const rex::ui::UIEvent&) override {}
+  void OnInputEvent(rex::InputEvent& e) override {
+    if (e.type != rex::InputEvent::Type::kKeyDown) return;
+    const bool alt_ctrl = (e.modifiers & (rex::KeyModifiers::kAlt | rex::KeyModifiers::kCtrl)) != rex::KeyModifiers::kNone;
+    if (TestMenuTaps() && g_test_menu && !e.repeat && !pcs::MenuOpen() && MnkMode() && !alt_ctrl) {
+      uint16_t tap = 0;
+      switch (e.key) {
+        case rex::VirtualKey::kReturn: tap = kStart; break;
+        case rex::VirtualKey::kSpace: tap = kA; break;
+        case rex::VirtualKey::kBack: tap = kB; break;
+        case rex::VirtualKey::kUp: tap = kDpadUp; break;
+        case rex::VirtualKey::kDown: tap = kDpadDown; break;
+        case rex::VirtualKey::kLeft: tap = kDpadLeft; break;
+        case rex::VirtualKey::kRight: tap = kDpadRight; break;
+        default: break;
       }
-      g_test_menu_taps.fetch_or(tap,std::memory_order_relaxed);
+      g_test_menu_taps.fetch_or(tap, std::memory_order_relaxed);
     }
-    if (int(e.virtual_key()) == VK_F12 && !pcs::MenuOpen()) {
-      if (!e.prev_state()) bf2n::RendererRequestCapture();
-      e.set_handled(true);
-    }
-  }
-  void OnMouseMove(rex::ui::MouseEvent& e) override {
-    if (!g_captured.load(std::memory_order_relaxed)) {
-      g_prev_x = e.x();
-      g_prev_y = e.y();
-      return;
-    }
-    double dx, dy;
-    if (g_relative) {
-      dx = e.dx();
-      dy = e.dy();
-    } else {
-      dx = e.x() - g_prev_x;
-      dy = e.y() - g_prev_y;
-      g_prev_x = e.x();
-      g_prev_y = e.y();
-      int32_t w = int32_t(g_window->GetActualPhysicalWidth());
-      int32_t h = int32_t(g_window->GetActualPhysicalHeight());
-      int32_t cx, cy;
-      if (w > 0 && h > 0 &&
-          (std::abs(e.x() - w / 2) >= w / 4 || std::abs(e.y() - h / 2) >= h / 4) &&
-          g_window->WarpMouseToCenter(cx, cy)) {
-        g_prev_x = cx;
-        g_prev_y = cy;
-      }
-    }
-    std::lock_guard<std::mutex> lock(g_mouse_mu);
-    g_mouse_dx += dx;
-    g_mouse_dy += dy;
+    if (e.key == rex::VirtualKey::kF12 && !pcs::MenuOpen() && !e.repeat) bf2n::RendererRequestCapture();
   }
 };
-MouseListener g_mouse_listener;
+KeyListener g_key_listener;
 
-void ApplyCapture(bool capture) {
-  // UI thread.
-  if (!g_window) return;
-  if (capture) {
-    g_window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kHidden);
-    g_window->CaptureMouse();
-    g_relative = g_window->SetRelativeMouseMode(true);
-    {
-      std::lock_guard<std::mutex> lock(g_mouse_mu);
-      g_mouse_dx = g_mouse_dy = 0;
-    }
-    g_captured = true;
-  } else {
-    g_captured = false;
-    g_window->SetRelativeMouseMode(false);
-    g_relative = false;
-    g_window->ReleaseMouse();
-    g_window->SetCursorVisibility(pcs::Get().display ? rex::ui::Window::CursorVisibility::kAutoHidden
-                                                     : rex::ui::Window::CursorVisibility::kVisible);
-  }
-  if (LogEnabled()) REXLOG_INFO("bf2mc input: mouse {} (pointer lock {})", capture ? "captured" : "released",
-                                g_relative);
-}
-
-// Game thread, every pad poll: attaches to the window and holds the pointer during gameplay.
+// Game thread, every pad poll: attaches the key listener and holds the pointer during gameplay. The
+// input system applies the pointer mode on the UI thread and adds up the motion while it is locked.
 void MouseUpdate(bool gameplay) {
-  if (!g_window) {
-    auto* runtime = rex::Runtime::instance();
-    if (!runtime || !runtime->display_window()) return;
-    g_window = runtime->display_window();
-    g_hwnd = static_cast<HWND>(native_host::WindowHandle(g_window));
-    g_window->app_context().CallInUIThreadDeferred(
-        [] { g_window->AddInputListener(&g_mouse_listener, 10); });
+  auto* input = Input();
+  if (!input) return;
+  if (!g_hwnd) {
+    auto* ui = REX_INTERFACE(rex::ui::IUISystem);
+    if (!ui) return;
+    g_hwnd = static_cast<HWND>(native_host::WindowHandle(ui));
+    if (!g_hwnd) return;
+    g_ui_listener = ui->AddEventListener(g_key_listener);
   }
-  if (!MouseLookOn()) {
-    if (g_want_capture) {
-      g_want_capture = false;
-      g_window->app_context().CallInUIThreadDeferred([] { ApplyCapture(false); });
-    }
-    return;
+  const bool want = MouseLookOn() && gameplay && !pcs::MenuOpen() && GetForegroundWindow() == g_hwnd;
+  if (MouseLookOn()) {
+    // The SDK's mouse-as-right-stick would add the same motion to the stick.
+    if (input->GetSettings().mnk_mouse.Get()) (void)input->GetSettings().mnk_mouse.Set(false);
   }
-  // The SDK's mouse look would add the same motion to the right stick.
-  if (rex::input::mnk::IsMouseLookActive()) rex::input::mnk::SetMouseLookActive(false);
-
-  bool want = gameplay && !pcs::MenuOpen() && GetForegroundWindow() == g_hwnd;
-  // A long gap between polls: the settings menu held the game (it frees the pointer itself) or
-  // a load stalled it. Take the pointer again.
-  Clock::time_point now = Clock::now();
-  bool stalled = now - g_last_poll > std::chrono::milliseconds(250);
-  g_last_poll = now;
-  if (want != g_want_capture || (want && stalled)) {
+  if (want != g_want_capture) {
     g_want_capture = want;
-    g_window->app_context().CallInUIThreadDeferred([want] { ApplyCapture(want); });
+    g_captured = want;
+    input->SetPointerMode(want ? rex::PointerMode::kLocked : rex::PointerMode::kFree);
+    (void)input->TakeMotion();
+    if (LogEnabled()) REXLOG_INFO("bf2mc input: mouse {}", want ? "captured" : "released");
   }
 }
 
 void TakeMouse(double* dx, double* dy) {
-  std::lock_guard<std::mutex> lock(g_mouse_mu);
-  *dx = g_mouse_dx;
-  *dy = g_mouse_dy;
-  g_mouse_dx = g_mouse_dy = 0;
+  auto* input = Input();
+  const rex::PointerDelta d = input && g_captured ? input->TakeMotion() : rex::PointerDelta{};
+  *dx = d.dx;
+  *dy = d.dy;
 }
 
 inline float LoadF(uint8_t* base, uint32_t a) {
@@ -363,7 +312,7 @@ REX_HOOK_RAW(sub_8246FE70) {
   }
   pcs::SetGameMenus(!in_game);  // the "PC settings" button over the game's menus
   MouseUpdate(in_game);
-  bool gameplay = REXCVAR_GET(bf2_modern_controls) && in_game;
+  bool gameplay = InputOptions().modern_controls.Get() && in_game;
   if (LogEnabled()) {
     static std::atomic<int> last{-1};
     if (last.exchange(gameplay) != int(gameplay))
@@ -403,7 +352,7 @@ REX_HOOK_RAW(sub_8246FE70) {
 
   // Keyboard extras for the modern layout (keys the pad has no button for): Shift sprint,
   // Ctrl (hold) crouch, Z prone. C is bound to B (crouch toggle) by the launcher.
-  bool kb = user == 0 && REXCVAR_GET(mnk_mode) && g_hwnd && GetForegroundWindow() == g_hwnd;
+  bool kb = user == 0 && MnkMode() && g_hwnd && GetForegroundWindow() == g_hwnd;
   auto key = [kb](int vk) { return kb && (GetAsyncKeyState(vk) & 0x8000) != 0; };
 
   Clock::time_point now = Clock::now();
@@ -505,7 +454,7 @@ REX_HOOK_RAW(sub_826510A8) {
     TakeMouse(&dx, &dy);
     // The game's own look multipliers (aim sensitivity, zoom) scale the mouse too.
     float m1 = LoadF(base, in + 0x1C), m2 = LoadF(base, in + 0x20);
-    double scale = kRadPerCount * REXCVAR_GET(bf2_mouse_sensitivity) * m1 * m2;
+    double scale = kRadPerCount * InputOptions().mouse_sensitivity.Get() * m1 * m2;
     if (LogEnabled()) {
       static Clock::time_point next;
       if (Clock::now() >= next) {
@@ -523,7 +472,7 @@ REX_HOOK_RAW(sub_826510A8) {
       yaw = std::fmod(yaw, kTwoPi);
       if (yaw < 0) yaw += kTwoPi;
       float pitch = LoadF(base, st + 8) +
-                    float((REXCVAR_GET(bf2_mouse_invert) ? dy : -dy) * scale);
+                    float((InputOptions().mouse_invert.Get() ? dy : -dy) * scale);
       StoreF(base, st + 4, yaw);
       StoreF(base, st + 8, pitch);
     }
@@ -538,3 +487,6 @@ REX_HOOK_RAW(sub_821E1748) {
   __imp__sub_821E1748(ctx, base);
   g_cur_ctrl = prev;
 }
+
+// Registers the port's input options (PortInputSettings) with the SDK's settings; called by the app's OnConfigure.
+rex::Result<void> RegisterInputSettings(rex::SettingsRegistry& settings) { return settings.Register(InputOptions()); }

@@ -7,7 +7,7 @@
  "kit_asset": null,
  "play": "Play-BF2MC.cmd",
  "setup": "../../tools/port-installer/setup/setup.ps1",
- "exe": ".local/build/bf2mc.exe",
+ "exe": ".local/build/game.exe",
  "ini": ".local/build/bf2mc-pc.ini",
  "section": "opcoes",
  "vulkan_dir": ".local/build/vulkan",

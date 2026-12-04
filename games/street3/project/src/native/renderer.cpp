@@ -63,7 +63,7 @@ inline float BeF(const uint8_t* p) {
   std::memcpy(&f, &v, 4);
   return f;
 }
-// Host pointer of a guest virtual address (the 0xE0000000 view is offset by a page on Windows).
+// Host pointer of a guest virtual address (through the SDK, which knows the 0xE0000000 view offset).
 inline const uint8_t* G(uint8_t* base, uint32_t address) { return rex::memory::GuestPtr(base, address); }
 // Guest virtual address of physical memory (0xA0000000/0xC0000000/0xE0000000 views) -> physical.
 inline uint32_t ToPhys(uint32_t v) { return (((v >> 20) + 0x200) & 0x1000) + (v & 0x1FFFFFFF); }

@@ -3,7 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdlib>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 // Called under the renderer API mutex. Inclusive CPU times; no GPU query stalls.
 #if PORT_GAME == PORT_GAME_COPA2014

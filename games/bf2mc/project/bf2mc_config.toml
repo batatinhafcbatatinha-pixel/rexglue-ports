@@ -5,7 +5,7 @@
 setjmp_address = 0x826AC8A0
 longjmp_address = 0x826AC650
 
-[rexcrt]
+[shim]
 # CRT replaced by host-native implementations (rexcrt). Identified by disassembly (scripts/ppcdis.py).
 memcpy = 0x8237D9F0   # dcbt; byte head until 8-aligned; returns dest (std r3,-8(r1))
 memset = 0x8237C5E0   # byte head to 4-align, splat byte, 16-byte stw loop, returns r3

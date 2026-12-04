@@ -21,7 +21,7 @@
 #include <time.h>
 #endif
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 namespace bf2_natives {
 namespace {

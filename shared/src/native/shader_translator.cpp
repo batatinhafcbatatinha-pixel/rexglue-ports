@@ -17,7 +17,7 @@
 #include <map>
 #include <set>
 
-#include <rex/graphics/format/ucode.h>
+#include <rex/xenos/ucode.h>
 
 #if PORT_GAME == PORT_GAME_COPA2014
 namespace copa {
@@ -27,8 +27,8 @@ namespace wc2010 {
 namespace street4 {
 #endif /* PORT_GAME */
 
-namespace ucode = rex::graphics::ucode;
-namespace xenos = rex::graphics::xenos;
+namespace ucode = rex::xenos::ucode;
+namespace xenos = rex::xenos;
 using ucode::AluScalarOpcode;
 using ucode::AluVectorOpcode;
 using ucode::ControlFlowOpcode;
@@ -183,7 +183,7 @@ class Translator {
     if (!ParseControlFlow()) return result_;
     bool structured = true;
     for (const auto& cf : cfs_) {
-      auto op = cf.opcode();
+      auto op = cf.GetOpcode();
       if (op == ControlFlowOpcode::kLoopStart || op == ControlFlowOpcode::kLoopEnd ||
           op == ControlFlowOpcode::kCondCall || op == ControlFlowOpcode::kReturn ||
           op == ControlFlowOpcode::kCondJmp)
@@ -209,8 +209,8 @@ class Translator {
       ucode::UnpackControlFlowInstructions(d_ + i * 3, pair);
       for (auto& cf : pair) {
         cfs_.push_back(cf);
-        if (ucode::IsControlFlowOpcodeExec(cf.opcode())) {
-          limit = std::min<uint32_t>(limit, cf.exec.address());
+        if (ucode::IsControlFlowOpcodeExec(cf.GetOpcode())) {
+          limit = std::min<uint32_t>(limit, cf.exec.GetAddress());
         }
       }
     }
@@ -223,16 +223,16 @@ class Translator {
   }
 
   std::string CfCondition(const ucode::ControlFlowInstruction& cf) {
-    switch (cf.opcode()) {
+    switch (cf.GetOpcode()) {
       case ControlFlowOpcode::kCondExec:
       case ControlFlowOpcode::kCondExecEnd:
       case ControlFlowOpcode::kCondExecPredClean:
       case ControlFlowOpcode::kCondExecPredCleanEnd:
-        return Fmt("BoolConst(%uu) == %s", cf.cond_exec.bool_address(),
-                   cf.cond_exec.condition() ? "true" : "false");
+        return Fmt("BoolConst(%uu) == %s", cf.cond_exec.GetBoolAddress(),
+                   cf.cond_exec.GetCondition() ? "true" : "false");
       case ControlFlowOpcode::kCondExecPred:
       case ControlFlowOpcode::kCondExecPredEnd:
-        return Fmt("p0 == %s", cf.cond_exec_pred.condition() ? "true" : "false");
+        return Fmt("p0 == %s", cf.cond_exec_pred.GetCondition() ? "true" : "false");
       default:
         return "";
     }
@@ -242,13 +242,13 @@ class Translator {
     bool can_end = false;
     for (size_t i = 0; i < cfs_.size(); ++i) {
       const auto& cf = cfs_[i];
-      auto op = cf.opcode();
+      auto op = cf.GetOpcode();
       if (op == ControlFlowOpcode::kAlloc || op == ControlFlowOpcode::kNop ||
           op == ControlFlowOpcode::kMarkVsFetchDone)
         continue;
       if (!ucode::IsControlFlowOpcodeExec(op)) continue;
       std::string cond = CfCondition(cf);
-      bool ends = ucode::DoesControlFlowOpcodeEndShader(op);
+      bool ends = ucode::IsControlFlowOpcodeEnd(op);
       if (can_end) {
         w.line("if (!done) {");
         ++w.indent;
@@ -287,7 +287,7 @@ class Translator {
     w.line("[branch] switch (pc) {");  // plain switch hits an FXC internal error (l-value expected)
     for (size_t i = 0; i < cfs_.size(); ++i) {
       const auto& cf = cfs_[i];
-      auto op = cf.opcode();
+      auto op = cf.GetOpcode();
       w.line(Fmt("case %uu: {", uint32_t(i)));
       ++w.indent;
       std::string next = Fmt("pc = %uu;", uint32_t(i + 1));
@@ -301,7 +301,7 @@ class Translator {
         case ControlFlowOpcode::kCondExecPredClean:
         case ControlFlowOpcode::kCondExecPredCleanEnd: {
           std::string cond = CfCondition(cf);
-          bool ends = ucode::DoesControlFlowOpcodeEndShader(op);
+          bool ends = ucode::IsControlFlowOpcodeEnd(op);
           if (!cond.empty()) {
             w.line("if (" + cond + ") {");
             ++w.indent;
@@ -316,21 +316,21 @@ class Translator {
           break;
         }
         case ControlFlowOpcode::kLoopStart: {
-          uint32_t id = cf.loop_start.loop_id();
+          uint32_t id = cf.loop_start.GetLoopID();
           w.line("loop_depth = min(loop_depth + 1, 3);");
           w.line("loop_iter[loop_depth] = 0u;");
-          if (cf.loop_start.is_repeat())
+          if (cf.loop_start.IsRepeat())
             w.line("loop_aL[loop_depth] = loop_depth > 0 ? loop_aL[loop_depth - 1] : 0;");
           else
             w.line(Fmt("loop_aL[loop_depth] = (int)((LoopConst(%uu) >> 8) & 0xFFu);", id));
           w.line("aL = loop_aL[loop_depth];");
           w.line(Fmt("if ((LoopConst(%uu) & 0xFFu) == 0u) { loop_depth--; aL = loop_depth >= 0 ? "
                      "loop_aL[max(loop_depth, 0)] : 0; pc = %uu; } else { %s }",
-                     id, cf.loop_start.address(), next.c_str()));
+                     id, cf.loop_start.GetAddress(), next.c_str()));
           break;
         }
         case ControlFlowOpcode::kLoopEnd: {
-          uint32_t id = cf.loop_end.loop_id();
+          uint32_t id = cf.loop_end.GetLoopID();
           w.line("{");
           ++w.indent;
           w.line("uint li = loop_iter[max(loop_depth, 0)] + 1u;");
@@ -338,27 +338,27 @@ class Translator {
           w.line(Fmt("int lstep = (int)(LoopConst(%uu) << 8) >> 24;", id));
           w.line("loop_aL[max(loop_depth, 0)] += lstep;");
           w.line("aL = loop_aL[max(loop_depth, 0)];");
-          std::string brk = cf.loop_end.is_predicated_break()
-                                ? Fmt(" && p0 != %s", cf.loop_end.condition() ? "true" : "false")
+          std::string brk = cf.loop_end.IsPredicatedBreak()
+                                ? Fmt(" && p0 != %s", cf.loop_end.GetCondition() ? "true" : "false")
                                 : "";
           w.line(Fmt("if (li < (LoopConst(%uu) & 0xFFu)%s) { pc = %uu; } else { loop_depth--; "
                      "aL = loop_depth >= 0 ? loop_aL[max(loop_depth, 0)] : 0; %s }",
-                     id, brk.c_str(), cf.loop_end.address(), next.c_str()));
+                     id, brk.c_str(), cf.loop_end.GetAddress(), next.c_str()));
           --w.indent;
           w.line("}");
           break;
         }
         case ControlFlowOpcode::kCondCall: {
           std::string cond = "true";
-          if (!cf.cond_call.is_unconditional()) {
-            cond = cf.cond_call.is_predicated()
-                       ? Fmt("p0 == %s", cf.cond_call.condition() ? "true" : "false")
-                       : Fmt("BoolConst(%uu) == %s", cf.cond_call.bool_address(),
-                             cf.cond_call.condition() ? "true" : "false");
+          if (!cf.cond_call.IsUnconditional()) {
+            cond = cf.cond_call.IsPredicated()
+                       ? Fmt("p0 == %s", cf.cond_call.GetCondition() ? "true" : "false")
+                       : Fmt("BoolConst(%uu) == %s", cf.cond_call.GetBoolAddress(),
+                             cf.cond_call.GetCondition() ? "true" : "false");
           }
           w.line(Fmt("if (%s && call_depth < 3) { call_depth++; call_stack[call_depth] = %uu; "
                      "pc = %uu; } else { %s }",
-                     cond.c_str(), uint32_t(i + 1), cf.cond_call.address(), next.c_str()));
+                     cond.c_str(), uint32_t(i + 1), cf.cond_call.GetAddress(), next.c_str()));
           break;
         }
         case ControlFlowOpcode::kReturn:
@@ -368,13 +368,13 @@ class Translator {
           break;
         case ControlFlowOpcode::kCondJmp: {
           std::string cond = "true";
-          if (!cf.cond_jmp.is_unconditional()) {
-            cond = cf.cond_jmp.is_predicated()
-                       ? Fmt("p0 == %s", cf.cond_jmp.condition() ? "true" : "false")
-                       : Fmt("BoolConst(%uu) == %s", cf.cond_jmp.bool_address(),
-                             cf.cond_jmp.condition() ? "true" : "false");
+          if (!cf.cond_jmp.IsUnconditional()) {
+            cond = cf.cond_jmp.IsPredicated()
+                       ? Fmt("p0 == %s", cf.cond_jmp.GetCondition() ? "true" : "false")
+                       : Fmt("BoolConst(%uu) == %s", cf.cond_jmp.GetBoolAddress(),
+                             cf.cond_jmp.GetCondition() ? "true" : "false");
           }
-          w.line(Fmt("if (%s) { pc = %uu; } else { %s }", cond.c_str(), cf.cond_jmp.address(),
+          w.line(Fmt("if (%s) { pc = %uu; } else { %s }", cond.c_str(), cf.cond_jmp.GetAddress(),
                      next.c_str()));
           break;
         }
@@ -393,10 +393,10 @@ class Translator {
   }
 
   void EmitExec(Writer& w, const ucode::ControlFlowInstruction& cf) {
-    uint32_t address = cf.exec.address();
-    uint32_t count = cf.exec.count();
-    uint32_t sequence = cf.exec.sequence();
-    bool relative_aL = cf.exec.addressing_mode() == ucode::AddressingMode::kRelative;
+    uint32_t address = cf.exec.GetAddress();
+    uint32_t count = cf.exec.GetCount();
+    uint32_t sequence = cf.exec.GetSequence();
+    bool relative_aL = cf.exec.GetAddressingMode() == ucode::AddressingMode::kRelative;
     (void)relative_aL;
     for (uint32_t k = 0; k < count; ++k) {
       uint32_t slot = address + k;
@@ -435,18 +435,18 @@ class Translator {
 
   // Full float4 source with relative swizzle, negate and abs applied.
   std::string AluSource(const ucode::AluInstruction& a, int i) {
-    uint32_t reg = a.src_reg(i);
+    uint32_t reg = a.GetSrcReg(i);
     std::string base;
     bool abs = false;
-    if (a.src_is_temp(i)) {
-      base = Temp(ucode::AluInstruction::src_temp_reg(reg),
-                  ucode::AluInstruction::is_src_temp_relative(reg));
-      abs = ucode::AluInstruction::is_src_temp_value_absolute(reg);
+    if (a.IsSrcTemp(i)) {
+      base = Temp(ucode::AluInstruction::GetSrcTempReg(reg),
+                  ucode::AluInstruction::IsSrcTempRelative(reg));
+      abs = ucode::AluInstruction::IsSrcTempValueAbsolute(reg);
     } else {
-      base = Const(reg, a.src_const_is_addressed(i), a.is_const_address_register_relative());
-      abs = a.abs_constants();
+      base = Const(reg, a.IsSrcConstAddressed(i), a.IsConstAddressRegisterRelative());
+      abs = a.HasAbsConstants();
     }
-    uint32_t swz = a.src_swizzle(i);
+    uint32_t swz = a.GetSrcSwizzle(i);
     std::string s = base;
     if (swz != 0) {
       s += ".";
@@ -454,7 +454,7 @@ class Translator {
         s += kComp[ucode::AluInstruction::GetSwizzledComponentIndex(swz, c)];
     }
     if (abs) s = "abs(" + s + ")";
-    if (a.src_negate(i)) s = "(-" + s + ")";
+    if (a.IsSrcNegated(i)) s = "(-" + s + ")";
     return s;
   }
 
@@ -462,19 +462,19 @@ class Translator {
   void EmitAlu(Writer& w, const uint32_t* ins) {
     ucode::AluInstruction a;
     std::memcpy(&a, ins, 12);
-    bool pred = a.is_predicated();
+    bool pred = a.IsPredicated();
     if (pred) {
-      w.line(Fmt("if (p0 == %s) {", a.predicate_condition() ? "true" : "false"));
+      w.line(Fmt("if (p0 == %s) {", a.GetPredicateCondition() ? "true" : "false"));
       ++w.indent;
     }
     w.line("{");
     ++w.indent;
 
-    AluVectorOpcode vop = a.vector_opcode();
-    AluScalarOpcode sop = a.scalar_opcode();
-    bool is_export = a.is_export();
-    uint32_t vmask = a.vector_write_mask();
-    uint32_t smask = a.scalar_write_mask();
+    AluVectorOpcode vop = a.GetVectorOpcode();
+    AluScalarOpcode sop = a.GetScalarOpcode();
+    bool is_export = a.IsExport();
+    uint32_t vmask = a.GetVectorWriteMask();
+    uint32_t smask = a.GetScalarWriteMask();
     bool vector_needed = vmask != 0 || vop == AluVectorOpcode::kKillEq ||
                          vop == AluVectorOpcode::kKillGt || vop == AluVectorOpcode::kKillGe ||
                          vop == AluVectorOpcode::kKillNe || vop == AluVectorOpcode::kMaxA ||
@@ -485,27 +485,27 @@ class Translator {
     if (vector_needed) {
       vres = VectorOp(w, a);
       w.line("float4 vres = " + vres + ";");
-      if (a.vector_clamp()) w.line("vres = saturate(vres);");
+      if (a.IsVectorClamped()) w.line("vres = saturate(vres);");
     }
     bool scalar_needed = true;  // every scalar op except retain_prev updates ps
     if (sop == AluScalarOpcode::kRetainPrev && smask == 0) scalar_needed = false;
     if (scalar_needed) {
       std::string sres = ScalarOp(w, a);
       w.line("float sres = " + sres + ";");
-      if (a.scalar_clamp()) w.line("sres = saturate(sres);");
+      if (a.IsScalarClamped()) w.line("sres = saturate(sres);");
       if (sop != AluScalarOpcode::kRetainPrev) w.line("ps = sres;");
     }
 
     if (!is_export) {
       if (vmask && vector_needed) {
-        std::string dst = Temp(a.vector_dest(), a.is_vector_dest_relative());
+        std::string dst = Temp(a.GetVectorDest(), a.IsVectorDestRelative());
         std::string m;
         for (int c = 0; c < 4; ++c)
           if (vmask & (1 << c)) m += kComp[c];
         w.line(Fmt("%s.%s = vres.%s;", dst.c_str(), m.c_str(), m.c_str()));
       }
       if (smask && scalar_needed) {
-        std::string dst = Temp(a.scalar_dest(), a.is_scalar_dest_relative());
+        std::string dst = Temp(a.GetScalarDest(), a.IsScalarDestRelative());
         std::string m;
         for (int c = 0; c < 4; ++c)
           if (smask & (1 << c)) m += kComp[c];
@@ -523,10 +523,10 @@ class Translator {
   }
 
   void EmitExport(Writer& w, const ucode::AluInstruction& a, bool has_v, bool has_s) {
-    uint32_t reg = a.vector_dest();
-    uint32_t vmask = a.vector_write_mask();
-    uint32_t smask = a.scalar_write_mask();
-    bool zero_rest = a.is_scalar_dest_relative();
+    uint32_t reg = a.GetVectorDest();
+    uint32_t vmask = a.GetVectorWriteMask();
+    uint32_t smask = a.GetScalarWriteMask();
+    bool zero_rest = a.IsScalarDestRelative();
     std::string dst;
     if (stage_ == ShaderStage::kVertex) {
       if (reg == 62) {
@@ -571,7 +571,7 @@ class Translator {
     auto s1 = [&] { return AluSource(a, 1); };
     auto s2 = [&] { return AluSource(a, 2); };
     auto s3 = [&] { return AluSource(a, 3); };
-    switch (a.vector_opcode()) {
+    switch (a.GetVectorOpcode()) {
       case AluVectorOpcode::kAdd: return "(" + s1() + " + " + s2() + ")";
       case AluVectorOpcode::kMul: return "MulZ(" + s1() + ", " + s2() + ")";
       case AluVectorOpcode::kMax: {
@@ -608,9 +608,9 @@ class Translator {
       case AluVectorOpcode::kSetpNePush:
       case AluVectorOpcode::kSetpGtPush:
       case AluVectorOpcode::kSetpGePush: {
-        const char* op = a.vector_opcode() == AluVectorOpcode::kSetpEqPush   ? "=="
-                         : a.vector_opcode() == AluVectorOpcode::kSetpNePush ? "!="
-                         : a.vector_opcode() == AluVectorOpcode::kSetpGtPush ? ">"
+        const char* op = a.GetVectorOpcode() == AluVectorOpcode::kSetpEqPush   ? "=="
+                         : a.GetVectorOpcode() == AluVectorOpcode::kSetpNePush ? "!="
+                         : a.GetVectorOpcode() == AluVectorOpcode::kSetpGtPush ? ">"
                                                                               : ">=";
         w.line("float4 va = " + s1() + "; float4 vb = " + s2() + ";");
         w.line(Fmt("p0 = (va.w == 0.0 && vb.w %s 0.0);", op));
@@ -620,9 +620,9 @@ class Translator {
       case AluVectorOpcode::kKillGt:
       case AluVectorOpcode::kKillGe:
       case AluVectorOpcode::kKillNe: {
-        const char* op = a.vector_opcode() == AluVectorOpcode::kKillEq   ? "=="
-                         : a.vector_opcode() == AluVectorOpcode::kKillGt ? ">"
-                         : a.vector_opcode() == AluVectorOpcode::kKillGe ? ">="
+        const char* op = a.GetVectorOpcode() == AluVectorOpcode::kKillEq   ? "=="
+                         : a.GetVectorOpcode() == AluVectorOpcode::kKillGt ? ">"
+                         : a.GetVectorOpcode() == AluVectorOpcode::kKillGe ? ">="
                                                                           : "!=";
         w.line("float4 va = " + s1() + "; float4 vb = " + s2() + ";");
         w.line(Fmt("bool vkill = any(va %s vb);", op));
@@ -647,31 +647,31 @@ class Translator {
   }
 
   std::string ScalarOp(Writer& w, const ucode::AluInstruction& a) {
-    AluScalarOpcode op = a.scalar_opcode();
-    uint32_t swz = a.src_swizzle(3);
+    AluScalarOpcode op = a.GetScalarOpcode();
+    uint32_t swz = a.GetSrcSwizzle(3);
     uint32_t ca = ucode::AluInstruction::GetSwizzledComponentIndex(swz, 3);  // W
     // Single-operand `b` is Z when the vector op also uses source 3, X otherwise.
-    AluVectorOpcode vop = a.vector_opcode();
+    AluVectorOpcode vop = a.GetVectorOpcode();
     bool vector_uses_src3 = vop == AluVectorOpcode::kMad || vop == AluVectorOpcode::kCndEq ||
                             vop == AluVectorOpcode::kCndGe || vop == AluVectorOpcode::kCndGt ||
                             vop == AluVectorOpcode::kDp2Add;
     uint32_t cb = ucode::AluInstruction::GetSwizzledComponentIndex(swz, vector_uses_src3 ? 2 : 0);
     auto operand = [&]() {
       // Single r#/c# operand in src3.
-      uint32_t reg = a.src_reg(3);
+      uint32_t reg = a.GetSrcReg(3);
       std::string base;
       bool abs;
-      if (a.src_is_temp(3)) {
-        base = Temp(ucode::AluInstruction::src_temp_reg(reg),
-                    ucode::AluInstruction::is_src_temp_relative(reg));
-        abs = ucode::AluInstruction::is_src_temp_value_absolute(reg);
+      if (a.IsSrcTemp(3)) {
+        base = Temp(ucode::AluInstruction::GetSrcTempReg(reg),
+                    ucode::AluInstruction::IsSrcTempRelative(reg));
+        abs = ucode::AluInstruction::IsSrcTempValueAbsolute(reg);
       } else {
-        base = Const(reg, a.src_const_is_addressed(3), a.is_const_address_register_relative());
-        abs = a.abs_constants();
+        base = Const(reg, a.IsSrcConstAddressed(3), a.IsConstAddressRegisterRelative());
+        abs = a.HasAbsConstants();
       }
       std::string s = base;
       if (abs) s = "abs(" + s + ")";
-      if (a.src_negate(3)) s = "(-" + s + ")";
+      if (a.IsSrcNegated(3)) s = "(-" + s + ")";
       return s;
     };
     bool is_const_op = op == AluScalarOpcode::kMulsc0 || op == AluScalarOpcode::kMulsc1 ||
@@ -679,17 +679,17 @@ class Translator {
                        op == AluScalarOpcode::kSubsc0 || op == AluScalarOpcode::kSubsc1;
     if (is_const_op) {
       // a = constant (src3 index, W swizzle), b = temp (packed index, X swizzle).
-      uint32_t reg = a.src_reg(3);
-      std::string c = Const(reg, a.src_const_is_addressed(3), a.is_const_address_register_relative());
-      std::string t = Temp(a.scalar_const_reg_op_src_temp_reg(), false);
+      uint32_t reg = a.GetSrcReg(3);
+      std::string c = Const(reg, a.IsSrcConstAddressed(3), a.IsConstAddressRegisterRelative());
+      std::string t = Temp(a.GetScalarConstRegOpSrcTempReg(), false);
       std::string sa = Fmt("%s.%c", c.c_str(), kComp[ca]);
       std::string sb = Fmt("%s.%c", t.c_str(),
                            kComp[ucode::AluInstruction::GetSwizzledComponentIndex(swz, 0)]);
-      if (a.abs_constants()) {
+      if (a.HasAbsConstants()) {
         sa = "abs(" + sa + ")";
         sb = "abs(" + sb + ")";
       }
-      if (a.src_negate(3)) {
+      if (a.IsSrcNegated(3)) {
         sa = "(-" + sa + ")";
         sb = "(-" + sb + ")";
       }
@@ -796,15 +796,15 @@ class Translator {
   void EmitFetch(Writer& w, const uint32_t* ins) {
     ucode::FetchInstruction f;
     std::memcpy(&f, ins, 12);
-    bool pred = f.is_predicated();
+    bool pred = f.IsPredicated();
     if (pred) {
-      w.line(Fmt("if (p0 == %s) {", f.predicate_condition() ? "true" : "false"));
+      w.line(Fmt("if (p0 == %s) {", f.GetPredicateCondition() ? "true" : "false"));
       ++w.indent;
     }
-    if (f.opcode() == ucode::FetchOpcode::kVertexFetch)
-      EmitVertexFetch(w, f.vertex_fetch());
+    if (f.GetOpcode() == ucode::FetchOpcode::kVertexFetch)
+      EmitVertexFetch(w, f.GetVertexFetch());
     else
-      EmitTextureFetch(w, f.texture_fetch());
+      EmitTextureFetch(w, f.GetTextureFetch());
     if (pred) {
       --w.indent;
       w.line("}");
@@ -819,20 +819,20 @@ class Translator {
   }
 
   void EmitVertexFetch(Writer& w, const ucode::VertexFetchInstruction& v) {
-    if (!v.is_mini_fetch()) {
+    if (!v.IsMiniFetch()) {
       last_vfetch_ = v;
       has_last_vfetch_ = true;
     } else if (!has_last_vfetch_) {
       return;
     }
-    const auto& full = v.is_mini_fetch() ? last_vfetch_ : v;
-    uint32_t fetch_index = full.fetch_constant_index();
+    const auto& full = v.IsMiniFetch() ? last_vfetch_ : v;
+    uint32_t fetch_index = full.GetFetchConstantIndex();
     int binding = VfetchBinding(fetch_index);
     w.line("{");
     ++w.indent;
-    std::string src = Temp(full.src(), full.is_src_relative());
-    char sc = kComp[full.src_swizzle() & 3];
-    if (full.is_index_rounded())
+    std::string src = Temp(full.src(), full.IsSrcRelative());
+    char sc = kComp[full.GetSrcSwizzle() & 3];
+    if (full.IsIndexRounded())
       w.line(Fmt("int vidx = (int)floor(%s.%c + 0.5);", src.c_str(), sc));
     else
       w.line(Fmt("int vidx = (int)floor(%s.%c);", src.c_str(), sc));
@@ -840,7 +840,7 @@ class Translator {
 #if PORT_GAME == PORT_GAME_COPA2014
     {
       uint32_t words = 1;
-      switch (v.data_format()) {
+      switch (v.GetDataFormat()) {
         case xenos::VertexFormat::k_16_16_16_16:
         case xenos::VertexFormat::k_16_16_16_16_FLOAT:
         case xenos::VertexFormat::k_32_32:
@@ -860,12 +860,12 @@ class Translator {
     w.line(Fmt("uint vend = VfetchEndian(%uu);", fetch_index));
     std::string buf = Fmt("vb%d", binding);
     auto word = [&](int k) { return Fmt("GpuSwap(%s.Load(vaddr + %du), vend)", buf.c_str(), k * 4); };
-    bool sgn = v.is_signed();
-    bool norm = v.is_normalized();
+    bool sgn = v.IsSigned();
+    bool norm = v.IsNormalized();
     const char* sgn_s = sgn ? "true" : "false";
     const char* norm_s = norm ? "true" : "false";
     std::string val = "float4(0.0, 0.0, 0.0, 1.0)";
-    switch (v.data_format()) {
+    switch (v.GetDataFormat()) {
       case xenos::VertexFormat::k_8_8_8_8:
         w.line("uint vw0 = " + word(0) + ";");
         val = Fmt("float4(UnpackField(vw0, 0u, 8u, %s, %s), UnpackField(vw0, 8u, 8u, %s, %s), "
@@ -947,8 +947,8 @@ class Translator {
         break;
     }
     w.line("float4 vf = " + val + ";");
-    if (v.exp_adjust() != 0) w.line(Fmt("vf *= %s;", FloatLiteral(std::ldexp(1.0f, v.exp_adjust())).c_str()));
-    EmitFetchDest(w, v.dest(), v.is_dest_relative(), v.dest_swizzle(), "vf");
+    if (v.GetExpAdjust() != 0) w.line(Fmt("vf *= %s;", FloatLiteral(std::ldexp(1.0f, v.GetExpAdjust())).c_str()));
+    EmitFetchDest(w, v.dest(), v.IsDestRelative(), v.GetDestSwizzle(), "vf");
     --w.indent;
     w.line("}");
   }
@@ -971,9 +971,9 @@ class Translator {
 
   void EmitTextureFetch(Writer& w, const ucode::TextureFetchInstruction& t) {
     using ucode::FetchOpcode;
-    uint32_t slot = t.fetch_constant_index();
-    std::string src = Temp(t.src(), t.is_src_relative());
-    uint32_t sw = t.src_swizzle();
+    uint32_t slot = t.GetFetchConstantIndex();
+    std::string src = Temp(t.src(), t.IsSrcRelative());
+    uint32_t sw = t.GetSrcSwizzle();
     std::string coord =
         Fmt("float3(%s.%c, %s.%c, %s.%c)", src.c_str(), kComp[sw & 3], src.c_str(),
             kComp[(sw >> 2) & 3], src.c_str(), kComp[(sw >> 4) & 3]);
@@ -988,21 +988,21 @@ class Translator {
       case xenos::FetchOpDimension::k3DOrStacked: td = TextureDimension::k3D; break;
       case xenos::FetchOpDimension::kCube: td = TextureDimension::kCube; break;
     }
-    switch (t.opcode()) {
+    switch (t.GetOpcode()) {
       case FetchOpcode::kTextureFetch: {
         UseTexture(slot, td);
-        if (t.unnormalized_coordinates() && td != TextureDimension::kCube)
+        if (t.HasUnnormalizedCoordinates() && td != TextureDimension::kCube)
           w.line(Fmt("tc /= max(sys_tex_size[%u].xyz, 1.0);", slot));
-        float ox = t.offset_x(), oy = t.offset_y(), oz = t.offset_z();
+        float ox = t.GetOffsetX(), oy = t.GetOffsetY(), oz = t.GetOffsetZ();
         if (ox != 0.0f || oy != 0.0f || oz != 0.0f)
           w.line(Fmt("tc += float3(%s, %s, %s) / max(sys_tex_size[%u].xyz, 1.0);",
                      FloatLiteral(ox).c_str(), FloatLiteral(oy).c_str(), FloatLiteral(oz).c_str(),
                      slot));
         std::string sample;
-        bool lod_fetch = stage_ == ShaderStage::kVertex || t.use_register_lod() ||
-                         !t.use_computed_lod();
-        std::string lod = t.use_register_lod() ? "tex_lod" : "0.0";
-        float bias = t.lod_bias();
+        bool lod_fetch = stage_ == ShaderStage::kVertex || t.IsRegisterLODUsed() ||
+                         !t.IsComputedLODUsed();
+        std::string lod = t.IsRegisterLODUsed() ? "tex_lod" : "0.0";
+        float bias = t.GetLODBias();
         if (bias != 0.0f && !lod_fetch) lod_fetch = false;
         std::string tex = TextureName(slot, td);
         std::string samp = Fmt("samp%u", slot);
@@ -1031,18 +1031,18 @@ class Translator {
                        make_sample(Fmt("tex%uv", slot), "tc").c_str(), sample.c_str());
         }
         w.line(Fmt("float4 tf = ApplyTexSwizzle(%s, %uu);", sample.c_str(), slot));
-        EmitFetchDest(w, t.dest(), t.is_dest_relative(), t.dest_swizzle(), "tf");
+        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kGetTextureWeights: {
         UseTexture(slot, td);
-        if (t.unnormalized_coordinates())
+        if (t.HasUnnormalizedCoordinates())
           w.line(Fmt("tc /= max(sys_tex_size[%u].xyz, 1.0);", slot));
         w.line(Fmt("float4 tf = float4(frac(tc * sys_tex_size[%u].xyz - 0.5), 0.0);", slot));
-        EmitFetchDest(w, t.dest(), t.is_dest_relative(), t.dest_swizzle(), "tf");
+        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
-      case FetchOpcode::kGetTextureComputedLod: {
+      case FetchOpcode::kGetTextureComputedLOD: {
         UseTexture(slot, td);
         std::string tex = TextureName(slot, td);
         if (stage_ == ShaderStage::kPixel && td == TextureDimension::k2D)
@@ -1050,7 +1050,7 @@ class Translator {
                      tex.c_str(), slot));
         else
           w.line("float4 tf = 0.0;");
-        EmitFetchDest(w, t.dest(), t.is_dest_relative(), t.dest_swizzle(), "tf");
+        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kGetTextureGradients: {
@@ -1058,10 +1058,10 @@ class Translator {
           w.line("float4 tf = float4(ddx(tc.x), ddy(tc.x), ddx(tc.y), ddy(tc.y));");
         else
           w.line("float4 tf = 0.0;");
-        EmitFetchDest(w, t.dest(), t.is_dest_relative(), t.dest_swizzle(), "tf");
+        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
-      case FetchOpcode::kSetTextureLod:
+      case FetchOpcode::kSetTextureLOD:
         w.line("tex_lod = tc.x;");
         break;
       default:

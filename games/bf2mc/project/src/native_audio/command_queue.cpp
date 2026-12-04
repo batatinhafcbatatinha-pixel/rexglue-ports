@@ -18,10 +18,10 @@
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
 #include "../platform/native_byteorder.h"
 

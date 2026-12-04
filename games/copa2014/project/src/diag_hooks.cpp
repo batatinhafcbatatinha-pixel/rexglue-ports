@@ -1,13 +1,14 @@
+#include <rex/memory/mapped_ptr.h>
 #include "platform/native_byteorder.h"
 // Diagnostics only (COPA_DIAG_SHADOW=1): logs the inputs of the flat-shadow matrix builder
 // sub_83024FF8 (LightWorldViewProjection, c32). The original always runs.
+#include <format>
 #include <cstdlib>
 #include <cstring>
 #include <string>
 
-#include <fmt/format.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/system/thread_state.h>
 
 #include "native/guest_device.h"
@@ -20,7 +21,7 @@ std::string Matrix(uint8_t* base, uint32_t address) {
     uint32_t v = copa::LoadBE32(copa::GuestPtr(base, address + i * 4));
     float f;
     std::memcpy(&f, &v, 4);
-    s += fmt::format("{}{:g}", i ? (i % 4 ? "," : " | ") : "", f);
+    s += std::format("{}{:g}", i ? (i % 4 ? "," : " | ") : "", f);
   }
   return s;
 }
@@ -149,7 +150,7 @@ struct WatchStarter {
     uint32_t physical = uint32_t(std::strtoul(env + (g_watch_reads || virt ? 1 : 0), nullptr, 16));
     uintptr_t targets[kWatchViews] = {0x200000000ull + 0xA0000000u + physical,
                                       0x200000000ull + 0xC0000000u + physical,
-                                      0x200000000ull + 0xE0000000u + physical + 0x1000,
+                                      0x200000000ull + 0xE0000000u + physical + rex::memory::detail::PhysicalHostOffset(0xE0000000u),
                                       0x300000000ull + physical};
     if (virt)
       for (auto& t : targets) t = 0x200000000ull + physical;
@@ -181,7 +182,7 @@ struct WatchStarter {
           if (module) GetModuleFileNameA(module, name, sizeof(name));
           std::string chain;
           for (uint32_t a : g_watch_log[printed].guest_chain)
-            if (a) chain += fmt::format(" {:08X}", a);
+            if (a) chain += std::format(" {:08X}", a);
           uint32_t now;
           std::memcpy(&now, reinterpret_cast<const void*>(g_watch_log[printed].target & ~uintptr_t(3)), 4);
           REXLOG_INFO("copa watch: access {:X} by rip={:X} ({}+{:X}) now={:08X} guest:{}", g_watch_log[printed].target,
@@ -237,19 +238,19 @@ bool PoolDiag() {
   return enabled;
 }
 std::string GuestChain(PPCContext& ctx, uint8_t* base) {
-  std::string chain = fmt::format("{:08X}", uint32_t(ctx.lr));
+  std::string chain = std::format("{:08X}", uint32_t(ctx.lr));
   uint32_t sp = ctx.r1.u32;
   for (int i = 0; i < 8 && sp > 0x10000 && sp < 0xF0000000u; ++i) {
     uint32_t prev = copa::LoadBE32(copa::GuestPtr(base, sp));
     if (prev <= sp || prev - sp > 0x100000) break;
-    chain += fmt::format(" {:08X}", copa::LoadBE32(copa::GuestPtr(base, prev - 8)));
+    chain += std::format(" {:08X}", copa::LoadBE32(copa::GuestPtr(base, prev - 8)));
     sp = prev;
   }
   return chain;
 }
 std::string Words(uint8_t* base, uint32_t a) {
   if (a < 0x10000u) return "-";
-  return fmt::format("{:08X} {:08X} {:08X} {:08X}", copa::LoadBE32(copa::GuestPtr(base, a)),
+  return std::format("{:08X} {:08X} {:08X} {:08X}", copa::LoadBE32(copa::GuestPtr(base, a)),
                      copa::LoadBE32(copa::GuestPtr(base, a + 4)), copa::LoadBE32(copa::GuestPtr(base, a + 8)),
                      copa::LoadBE32(copa::GuestPtr(base, a + 12)));
 }
@@ -294,13 +295,13 @@ LONG CALLBACK YWatchHandler(EXCEPTION_POINTERS* e) {
     std::string chain;
     if (auto* ts = rex::runtime::ThreadState::Get()) {
       auto* c = ts->context();
-      chain = fmt::format("lr={:08X} r3={:08X} r31={:08X} r30={:08X}", uint32_t(c->lr), c->r3.u32, c->r31.u32,
+      chain = std::format("lr={:08X} r3={:08X} r31={:08X} r30={:08X}", uint32_t(c->lr), c->r3.u32, c->r31.u32,
                           c->r30.u32);
       uint32_t sp = c->r1.u32;
       for (int k = 0; k < 10 && sp > 0x10000 && sp < 0xF0000000u; ++k) {
         uint32_t prev = native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(sp)));
         if (prev <= sp || prev - sp > 0x100000) break;
-        chain += fmt::format(" {:08X}", native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(prev - 8))));
+        chain += std::format(" {:08X}", native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(prev - 8))));
         sp = prev;
       }
     }
@@ -353,13 +354,13 @@ LONG CALLBACK HwbpHandler(EXCEPTION_POINTERS* e) {
     std::string chain;
     if (auto* ts = rex::runtime::ThreadState::Get()) {
       auto* c = ts->context();
-      chain = fmt::format("lr={:08X} r1={:08X} r3={:08X} r4={:08X} r5={:08X} r30={:08X} r31={:08X}", uint32_t(c->lr),
+      chain = std::format("lr={:08X} r1={:08X} r3={:08X} r4={:08X} r5={:08X} r30={:08X} r31={:08X}", uint32_t(c->lr),
                           c->r1.u32, c->r3.u32, c->r4.u32, c->r5.u32, c->r30.u32, c->r31.u32);
       uint32_t sp = c->r1.u32;
       for (int k = 0; k < 12 && sp > 0x10000 && sp < 0xF0000000u; ++k) {
         uint32_t prev = native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(sp)));
         if (prev <= sp || prev - sp > 0x100000) break;
-        chain += fmt::format(" {:08X}", native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(prev - 8))));
+        chain += std::format(" {:08X}", native_host::ByteSwap32(*reinterpret_cast<const uint32_t*>(HostOf(prev - 8))));
         sp = prev;
       }
     } else {

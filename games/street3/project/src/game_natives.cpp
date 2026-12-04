@@ -17,6 +17,7 @@
 // FS3_NATIVE_AB=1         alternate native/translated every 600 presented frames and log
 //                         "[native-ab]" with the frame time of each block
 
+#include <rex/memory/mapped_ptr.h>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -44,7 +45,7 @@ std::atomic<uint64_t> g_key_calls{0}, g_key_mismatches{0};
 
 bool NativeOn() { return !g_ab || g_ab_on.load(std::memory_order_relaxed); }
 
-uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + (a >= 0xE0000000u ? 0x1000u : 0u); }
+uint8_t* Host(uint8_t* base, uint32_t a) { return base + a + rex::memory::detail::PhysicalHostOffset(a); }
 uint32_t Load32(uint8_t* base, uint32_t a) {
   uint32_t v;
   std::memcpy(&v, Host(base, a), 4);

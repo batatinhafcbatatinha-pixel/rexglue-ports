@@ -9,6 +9,7 @@
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <format>
 #include <windows.h>
 #ifndef _WIN32
 #include "../platform/native_win32_posix.h"
@@ -40,9 +41,8 @@
 #include <thread>
 #include <vector>
 
-#include <fmt/format.h>
 #include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #if PORT_GAME == PORT_GAME_COPA2014
@@ -212,7 +212,7 @@ bool TraceFrame(uint64_t frame) {
 // like load-time generated maps).
 bool TraceSurface(uint32_t width, uint32_t height) {
   static const char* ts = std::getenv("WC2010_TRACE_SURFACE");
-  return ts && *ts && fmt::format("{}x{}", width, height) == ts;
+  return ts && *ts && std::format("{}x{}", width, height) == ts;
 #else /* street4 */
 }
 // Diagnostics: STREET4_TRACE_SURFACE=<w>x<h> traces every draw, clear and resolve whose window
@@ -220,7 +220,7 @@ bool TraceSurface(uint32_t width, uint32_t height) {
 // like load-time generated maps).
 bool TraceSurface(uint32_t width, uint32_t height) {
   static const char* ts = std::getenv("STREET4_TRACE_SURFACE");
-  return ts && *ts && fmt::format("{}x{}", width, height) == ts;
+  return ts && *ts && std::format("{}x{}", width, height) == ts;
 #endif /* PORT_GAME */
 }
 
@@ -1022,7 +1022,7 @@ LONG CALLBACK OnDemandFaultHandler(EXCEPTION_POINTERS* e) {
       std::string frames;
       const uintptr_t* sp = reinterpret_cast<const uintptr_t*>(e->ContextRecord->Rsp);
       for (int i = 0, n = 0; i < 512 && n < 24; ++i)
-        if (sp[i] >= lo && sp[i] < hi) frames += fmt::format(" {:X}", sp[i] - lo), ++n;
+        if (sp[i] >= lo && sp[i] < hi) frames += std::format(" {:X}", sp[i] - lo), ++n;
       REXLOG_ERROR("copa null-page read guest {:08X}: rip=exe+{:X} stack:{}", uint32_t(addr - base),
                    e->ContextRecord->Rip - lo, frames);
       // Guest call chain from the PPC back chain (each frame: old r1 at 0(r1), LR at old r1 - 8).
@@ -1038,7 +1038,7 @@ LONG CALLBACK OnDemandFaultHandler(EXCEPTION_POINTERS* e) {
         for (int i = 0; i < 24 && sp > 0x10000 && sp < 0xF0000000u; ++i) {
           uint32_t prev = be(sp);
           if (prev <= sp || prev - sp > 0x100000) break;
-          chain += fmt::format(" {:08X}", be(prev - 8));
+          chain += std::format(" {:08X}", be(prev - 8));
           sp = prev;
         }
         REXLOG_ERROR("copa null-page guest ctx: lr={:08X} r1={:08X} r3={:08X} r30={:08X} r31={:08X} chain:{}",
@@ -1198,7 +1198,7 @@ bool RendererImpl::EnsureDevice() {
   // Cached by source hash too: a stale blit_ps without the red/blue swap swapped every
   // 8_8_8_8 resolve's colors.
   auto internal = [](const char* source, const char* name) {
-    return fmt::format("{}_{:08x}", name, static_cast<uint32_t>(Hash64(source, std::strlen(source))));
+    return std::format("{}_{:08x}", name, static_cast<uint32_t>(Hash64(source, std::strlen(source))));
   };
   if (Compile(kRectListGs, "main", "gs_5_0", code, internal(kRectListGs, "rect_list_gs")))
     device_->CreateGeometryShader(code.data(), code.size(), nullptr, rect_gs_.put());
@@ -2680,11 +2680,11 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
     std::string tex;
     for (uint32_t slot = 0; slot < 32; ++slot)
       if (tex_mask & (1u << slot))
-        tex += fmt::format(" t{}={:08X}{}", slot, LoadBE32(dev.fetch_constant(slot) + 4) & ~0xFFFu,
+        tex += std::format(" t{}={:08X}{}", slot, LoadBE32(dev.fetch_constant(slot) + 4) & ~0xFFFu,
                            srvs[slot] ? "" : "(null)");
 #if PORT_GAME == PORT_GAME_COPA2014
     for (uint8_t slot : vs->meta.vfetch_slots)
-      tex += fmt::format(" vf{}={:08X}:{:08X}", slot, LoadBE32(dev.vertex_fetch_constant(slot)),
+      tex += std::format(" vf{}={:08X}:{:08X}", slot, LoadBE32(dev.vertex_fetch_constant(slot)),
                          LoadBE32(dev.vertex_fetch_constant(slot) + 4));
     REXLOG_INFO("trace draw prim={} n={} vs={:08X} ps={:08X} c0={:08X} z={:08X} pitch={} h={} mask={:08X} "
                 "act={:08X} dctl={:08X} woff={:08X} sc=({},{})-({},{}) vp=({:g},{:g},{:g},{:g}) vte={:08X} at={:X}/{:g}{}",
@@ -2715,28 +2715,28 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
     // Diagnostics (COPA_GLITCH_DETECT): a summary of every draw of this frame.
     std::string tex;
     for (uint32_t slot = 0; slot < 32; ++slot)
-      if (tex_mask & (1u << slot)) tex += fmt::format(" t{}={:08X}", slot, LoadBE32(dev.fetch_constant(slot) + 4) & ~0xFFFu);
+      if (tex_mask & (1u << slot)) tex += std::format(" t{}={:08X}", slot, LoadBE32(dev.fetch_constant(slot) + 4) & ~0xFFFu);
     for (uint8_t slot : vs->meta.vfetch_slots) {
       uint32_t w0 = LoadBE32(dev.vertex_fetch_constant(slot)), w1 = LoadBE32(dev.vertex_fetch_constant(slot) + 4);
       uint32_t bytes = std::min<uint32_t>(((w1 >> 2) & 0xFFFFFF) * 4, 16u << 20);
-      tex += fmt::format(" vf{}={:08X}/{:08X}", slot, w0,
+      tex += std::format(" vf{}={:08X}/{:08X}", slot, w0,
                          ValidGuest(w0 & ~3u) ? uint32_t(Hash64(Physical(w0 & ~3u), bytes)) : 0u);
     }
     {
       std::string fc;
       for (uint32_t slot = 0; slot < 32; ++slot)
-        if (tex_mask & (1u << slot)) fc += fmt::format(" f{}={:08X}", slot, uint32_t(Hash64(dev.fetch_constant(slot), 24)));
-      tex += fc + fmt::format(" sys={:08X} samp={:08X}", uint32_t(Hash64(&sys, sizeof(sys))),
+        if (tex_mask & (1u << slot)) fc += std::format(" f{}={:08X}", slot, uint32_t(Hash64(dev.fetch_constant(slot), 24)));
+      tex += fc + std::format(" sys={:08X} samp={:08X}", uint32_t(Hash64(&sys, sizeof(sys))),
                               uint32_t(Hash64(samps, sizeof(samps))));
     }
-    tex += fmt::format(" vse={} pse={}", vs->name, ps ? ps->name : std::string("-"));
+    tex += std::format(" vse={} pse={}", vs->name, ps ? ps->name : std::string("-"));
     {
       // Both microcode bindings of the vertex shader object (see VertexShaderMicrocode).
       uint32_t so = dev.u32(dev::kVertexShader);
       if (ValidGuest(so)) {
         const uint8_t* sp = Virtual(so);
         uint32_t flags = LoadBE32(sp + 0x368), ucode_base = LoadBE32(sp + 0x20);
-        tex += fmt::format(" tid={} vsflags={:08X}", GetCurrentThreadId(), flags);
+        tex += std::format(" tid={} vsflags={:08X}", GetCurrentThreadId(), flags);
         for (int b = 0; b < 2; ++b) {
           uint32_t rel = LoadBE32(sp + 0x380 + 8 * b);
           if (b == 1 && !(flags & 0x20)) continue;  // only shaders with two bindings
@@ -2745,33 +2745,33 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
           uint32_t addr = ucode_base + LoadBE32(Virtual(record + 0x368));
           uint32_t size = LoadBE32(Virtual(record + 0x36C));
           if ((addr & 3) || !size || size > 0x8000 || !ValidGuest(addr) || !ValidGuest(addr + size - 1)) continue;
-          tex += fmt::format(" b{}={:08X}/{:08X}", b, addr, ValidGuest(addr) ? uint32_t(Hash64(Virtual(addr), size)) : 0u);
+          tex += std::format(" b{}={:08X}/{:08X}", b, addr, ValidGuest(addr) ? uint32_t(Hash64(Virtual(addr), size)) : 0u);
         }
       }
     }
-    tex += fmt::format(" host rt0={} ds={} pending_ds_clear={}",
+    tex += std::format(" host rt0={} ds={} pending_ds_clear={}",
                        bound_color_[0] ? static_cast<const void*>(bound_color_[0]->texture.get()) : nullptr,
                        bound_depth_ ? static_cast<const void*>(bound_depth_->texture.get()) : nullptr,
                        tile_depth_clear_.dsv ? (bound_depth_ && tile_depth_clear_.dsv.get() == bound_depth_->dsv.get()
                                                     ? "THIS" : "other")
                                              : "no");
-    tex += fmt::format(" psc={:08X} bl={:08X}", uint32_t(Hash64(alu.data() + 1024, 1024 * 4)),
+    tex += std::format(" psc={:08X} bl={:08X}", uint32_t(Hash64(alu.data() + 1024, 1024 * 4)),
                        uint32_t(Hash64(dev.bool_loop_constants(), 32 * 4 + 32 * 4)));
     if (dev.u32(dev::kVertexShader) == 0xF0221E60) {
       tex += " psc0-31=";
-      for (int i = 0; i < 128; ++i) tex += fmt::format("{}{:g}", i % 4 ? "," : "/", AsFloat(alu[1024 + i]));
+      for (int i = 0; i < 128; ++i) tex += std::format("{}{:g}", i % 4 ? "," : "/", AsFloat(alu[1024 + i]));
     }
-    tex += fmt::format(" idx={:08X} dctl={:08X} stencil={:08X}/{:08X} blend={:08X} mode={:08X} cull={:08X} mask={:08X}",
+    tex += std::format(" idx={:08X} dctl={:08X} stencil={:08X}/{:08X} blend={:08X} mode={:08X} cull={:08X} mask={:08X}",
                        uint32_t(Hash64(indices.data(), indices.size() * 4)), dev.reg(0x2200), dev.reg(0x210C),
                        dev.reg(0x210D), dev.reg(0x2201), dev.reg(0x2208), dev.reg(0x2205), dev.reg(0x2104));
-    frame_draw_log_.push_back(fmt::format(
+    frame_draw_log_.push_back(std::format(
         "prim={} n={} vs={:08X} ps={:08X} c0={:08X} z={:08X} rt={}x{} vp=({:g},{:g},{:g},{:g}) vsc={:016X} c0-3=({:g},{:g},{:g},{:g})/({:g},{:g},{:g},{:g}) c32-35={}{}",
         draw.primitive, draw.count, dev.u32(dev::kVertexShader), dev.u32(dev::kPixelShader), dev.reg(0x2001),
         dev.reg(0x2002), pitch, height, sys.viewport[0], sys.viewport[1], sys.viewport[2], sys.viewport[3],
         Hash64(alu.data(), 1024 * 4), AsFloat(alu[0]), AsFloat(alu[1]), AsFloat(alu[2]), AsFloat(alu[3]), AsFloat(alu[4]),
         AsFloat(alu[5]), AsFloat(alu[6]), AsFloat(alu[7]), [&] {
           std::string m;
-          for (int i = 128; i < 144; ++i) m += fmt::format("{}{:g}", i % 4 ? "," : "/", AsFloat(alu[i]));
+          for (int i = 128; i < 144; ++i) m += std::format("{}{:g}", i % 4 ? "," : "/", AsFloat(alu[i]));
           return m;
         }(), tex));
 #else /* street4 wc2010 */
@@ -2804,14 +2804,14 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
       std::string c;
       for (int i = 0; i < 12; ++i) {
         const uint8_t* v = dev.vs_constants() + i * 16;
-        c += fmt::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(LoadBE32(v)), AsFloat(LoadBE32(v + 4)),
+        c += std::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(LoadBE32(v)), AsFloat(LoadBE32(v + 4)),
                          AsFloat(LoadBE32(v + 8)), AsFloat(LoadBE32(v + 12)));
       }
       std::string verts;
       if (draw.vfetch_override) {
         const uint8_t* d = Virtual(draw.override_address);
         for (uint32_t i = 0; i < std::min<uint32_t>(draw.override_bytes / 4, 24); ++i)
-          verts += fmt::format(" {:g}", AsFloat(LoadBE32(d + i * 4)));
+          verts += std::format(" {:g}", AsFloat(LoadBE32(d + i * 4)));
       }
 #if PORT_GAME == PORT_GAME_COPA2014
       REXLOG_INFO("copa drawdump ps={} prim={} count={} vp=({:g},{:g},{:g},{:g},{:g},{:g}) vte={:08X} "
@@ -2891,10 +2891,10 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
       for (uint32_t v : indices) if (v != 0xFFFFFFFFu) max_index = std::max(max_index, v);
       uint32_t resets = 0;
       for (uint32_t v : indices) resets += v == 0xFFFFFFFFu;
-      std::string s = fmt::format("vb={:08X} fetch1={:08X} n={} max_index={} resets={} idx32={} reset_ena={} reset_idx={:X} base={} ia={:08X} idx:",
+      std::string s = std::format("vb={:08X} fetch1={:08X} n={} max_index={} resets={} idx32={} reset_ena={} reset_idx={:X} base={} ia={:08X} idx:",
                                   address, size, indices.size(), max_index, resets, draw.index32,
                                   (dev.reg(0x2205) >> 21) & 1, dev.reg(0x2103), draw.base_vertex, draw.index_address);
-      for (size_t i = 0; i < std::min<size_t>(indices.size(), 24); ++i) s += fmt::format(" {:X}", indices[i]);
+      for (size_t i = 0; i < std::min<size_t>(indices.size(), 24); ++i) s += std::format(" {:X}", indices[i]);
       for (size_t i = 0; i < std::min<size_t>(indices.size(), 3); ++i) {
         const uint8_t* q = Physical(address) + indices[i] * stride;
         float pos[4] = {AsFloat(LoadBE32(q)), AsFloat(LoadBE32(q + 4)), AsFloat(LoadBE32(q + 8)), 1.0f};
@@ -2903,7 +2903,7 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
           clip[r] = 0;
           for (int k = 0; k < 4; ++k) clip[r] += AsFloat(LoadBE32(dev.vs_constants() + r * 16 + k * 4)) * pos[k];
         }
-        s += fmt::format(" | p=({:g},{:g},{:g}) clip=({:g},{:g},{:g},{:g})", pos[0], pos[1], pos[2], clip[0], clip[1], clip[2], clip[3]);
+        s += std::format(" | p=({:g},{:g},{:g}) clip=({:g},{:g},{:g},{:g})", pos[0], pos[1], pos[2], clip[0], clip[1], clip[2], clip[3]);
       }
       // Triangles fully inside the clip volume (triangle lists only).
       uint32_t inside = 0, total = 0;
@@ -2945,14 +2945,14 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
             c[r] = 0;
             for (int kk = 0; kk < 4; ++kk) c[r] += alu[(mat + r) * 4 + kk] * 0 + AsFloat(alu[(mat + r) * 4 + kk]) * pos[kk];
           }
-          hs += fmt::format(" | p=({:g},{:g},{:g},{:g}) ndc=({:g},{:g},{:g}) w={:g}", pos[0], pos[1], pos[2], pos[3],
+          hs += std::format(" | p=({:g},{:g},{:g},{:g}) ndc=({:g},{:g},{:g}) w={:g}", pos[0], pos[1], pos[2], pos[3],
                             c[0] / c[3], c[1] / c[3], c[2] / c[3], c[3]);
         }
         REXLOG_INFO("trace half geometry:{}", hs);
       }
       std::string k;
       for (int i : {0, 1, 2, 3, 4, 5, 6, 7, 8, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 252, 253, 254, 255})
-        k += fmt::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[i * 4]), AsFloat(alu[i * 4 + 1]),
+        k += std::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[i * 4]), AsFloat(alu[i * 4 + 1]),
                          AsFloat(alu[i * 4 + 2]), AsFloat(alu[i * 4 + 3]));
       REXLOG_INFO("trace zero-sample geometry: inside={}/{} cull={:08X} {} alu:{}", inside, total, dev.reg(0x2205), s, k);
     }
@@ -2969,21 +2969,21 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
       std::string c;
       for (int i : {0, 1, 2, 3, 4, 5, 6, 48, 52, 53, 54, 55, 63, 64, 65, 66}) {
         const uint8_t* v = dev.vs_constants() + i * 16;
-        c += fmt::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(LoadBE32(v)), AsFloat(LoadBE32(v + 4)),
+        c += std::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(LoadBE32(v)), AsFloat(LoadBE32(v + 4)),
                          AsFloat(LoadBE32(v + 8)), AsFloat(LoadBE32(v + 12)));
       }
       std::string verts;
       if (draw.vfetch_override) {
         const uint8_t* d = Virtual(draw.override_address);
         for (uint32_t i = 0; i < std::min<uint32_t>(draw.override_bytes / 4, 18); ++i)
-          verts += fmt::format(" {:g}", AsFloat(LoadBE32(d + i * 4)));
+          verts += std::format(" {:g}", AsFloat(LoadBE32(d + i * 4)));
       } else {
         const uint8_t* vf = dev.vertex_fetch_constant(vs->meta.vfetch_slots.empty() ? 0 : vs->meta.vfetch_slots[0]);
         uint32_t address = LoadBE32(vf) & ~3u;
         uint32_t first = indices.empty() ? 0 : indices[0];
-        verts = fmt::format(" vb={:08X} idx0={} w0..:", address, first);
+        verts = std::format(" vb={:08X} idx0={} w0..:", address, first);
         for (uint32_t i = 0; i < 9; ++i)
-          verts += fmt::format(" {:g}", AsFloat(LoadBE32(Physical(address) + first * 36 + i * 4)));
+          verts += std::format(" {:g}", AsFloat(LoadBE32(Physical(address) + first * 36 + i * 4)));
       }
       REXLOG_INFO("trace zero-sample consts:{} verts:{}", c, verts);
     }
@@ -3019,10 +3019,10 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
       {
         std::string c;
         for (int i = 0; i < 20; ++i)
-          c += fmt::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[1024 + i * 4]), AsFloat(alu[1024 + i * 4 + 1]),
+          c += std::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[1024 + i * 4]), AsFloat(alu[1024 + i * 4 + 1]),
                            AsFloat(alu[1024 + i * 4 + 2]), AsFloat(alu[1024 + i * 4 + 3]));
         for (int i = 252; i < 256; ++i)
-          c += fmt::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[1024 + i * 4]), AsFloat(alu[1024 + i * 4 + 1]),
+          c += std::format(" c{}=({:g},{:g},{:g},{:g})", i, AsFloat(alu[1024 + i * 4]), AsFloat(alu[1024 + i * 4 + 1]),
                            AsFloat(alu[1024 + i * 4 + 2]), AsFloat(alu[1024 + i * 4 + 3]));
 #if PORT_GAME == PORT_GAME_COPA2014
         REXLOG_INFO("trace psconst draw-{:02}:{}", int(seen.size()), c);
@@ -3030,14 +3030,14 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
         REXLOG_INFO("trace psconst draw-{:02}:{}", n, c);
         // Host-endian VS c0-c255 followed by PS c0-c255, including shader literals.
         // In particular this preserves the CPU-generated crowd lighting for A/B checks.
-        std::ofstream(fmt::format("{}/draw-{:02}-constants.bin", dump_dir, n), std::ios::binary)
+        std::ofstream(std::format("{}/draw-{:02}-constants.bin", dump_dir, n), std::ios::binary)
             .write(reinterpret_cast<const char*>(alu.data()), alu.size() * 4);
 #endif /* PORT_GAME */
       }
       REXLOG_INFO("trace dump draw-{:02} vs={:08X} ps={:08X} {} {}", n, dev.u32(dev::kVertexShader),
                   dev.u32(dev::kPixelShader), vs->name, ps ? ps->name : std::string("-"));
       DumpTexture(bound_color_[0]->texture.get(),
-                  fmt::format("{}/draw-{:02}-{:08X}-{:08X}.bmp", dump_dir, n, dev.u32(dev::kVertexShader),
+                  std::format("{}/draw-{:02}-{:08X}-{:08X}.bmp", dump_dir, n, dev.u32(dev::kVertexShader),
                               dev.u32(dev::kPixelShader)));
       // Every bound 2D texture, drawn into an RGBA8 target (handles block-compressed formats).
       for (uint32_t slot = 0; slot < 32; ++slot) {
@@ -3052,7 +3052,7 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
           uint64_t nonzero = 0;
           for (uint32_t b = 0; b < 65536; ++b) nonzero += mem[b] != 0;
           std::string hex;
-          for (uint32_t b = 0; b < 48; ++b) hex += fmt::format("{:02X}{}", mem[b], (b & 15) == 15 ? " " : "");
+          for (uint32_t b = 0; b < 48; ++b) hex += std::format("{:02X}{}", mem[b], (b & 15) == 15 ? " " : "");
           REXLOG_INFO("trace tex draw-{:02} t{} (view dim {}): fetch={:08X} {:08X} {:08X} {:08X} {:08X} {:08X} "
                       "fmt={} {}x{}x{} dim={} tiled={} nonzero64k={} bytes@0: {}",
                       n, slot, int(sd.ViewDimension), fc[0], fc[1], fc[2], fc[3], fc[4], fc[5], td3.format,
@@ -3090,10 +3090,10 @@ void RendererImpl::Draw(const GuestDevice& dev, const DrawRequest& draw) {
                       resolved_.count(td2.base_address) && resolved_[td2.base_address]->srv.get() == srvs[slot],
                       resolved_.count(td2.base_address) && resolved_[td2.base_address]->bgra);
           std::string hex;
-          for (uint32_t b = 0; b < 48; ++b) hex += fmt::format("{:02X}{}", mem[0x8000 + b], (b & 15) == 15 ? " " : "");
+          for (uint32_t b = 0; b < 48; ++b) hex += std::format("{:02X}{}", mem[0x8000 + b], (b & 15) == 15 ? " " : "");
           REXLOG_INFO("trace tex draw-{:02} t{} bytes@8000: {}", n, slot, hex);
         }
-        DumpTexture(tmp.get(), fmt::format("{}/draw-{:02}-tex{}-{:08X}-fmt{}-dxgi{}.bmp", dump_dir, n, slot,
+        DumpTexture(tmp.get(), std::format("{}/draw-{:02}-tex{}-{:08X}-fmt{}-dxgi{}.bmp", dump_dir, n, slot,
                                            f1 & ~0xFFFu, f1 & 0x3F, int(sdesc.Format)));
       }
     }
@@ -3267,14 +3267,14 @@ void RendererImpl::QueueWriteBack(const ResolvedTexture& r, uint32_t dest_base, 
   // Diagnostics: WC2010_WB_SKIP=<w>x<h>[,...] keeps results of those sizes out of guest memory.
   if (static const char* skip = std::getenv("WC2010_WB_SKIP"); skip && *skip) {
     std::string list = std::string(",") + skip + ",";
-    if (list.find(fmt::format(",{}x{},", w, h)) != std::string::npos) return;
+    if (list.find(std::format(",{}x{},", w, h)) != std::string::npos) return;
   }
   // 4_4_4_4 destinations are RGBA8 on the host: packed back to 16-bit texels when stored.
 #else /* street4 */
   // Diagnostics: STREET4_WB_SKIP=<w>x<h>[,...] keeps results of those sizes out of guest memory.
   if (static const char* skip = std::getenv("STREET4_WB_SKIP"); skip && *skip) {
     std::string list = std::string(",") + skip + ",";
-    if (list.find(fmt::format(",{}x{},", w, h)) != std::string::npos) return;
+    if (list.find(std::format(",{}x{},", w, h)) != std::string::npos) return;
   }
   // 4_4_4_4 destinations are RGBA8 on the host: packed back to 16-bit texels when stored.
 #endif /* PORT_GAME */
@@ -3907,14 +3907,14 @@ void RendererImpl::DrainWriteBacks(bool all, uint32_t fence) {
           for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) sum[b] += s[b];
         }
         std::string avg;
-        for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) avg += fmt::format(" {}", n ? sum[b] / n : 0);
+        for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) avg += std::format(" {}", n ? sum[b] / n : 0);
         REXLOG_INFO("wc2010 wb-log {:08X} {}x{} at ({},{}) bpp={} endian={} frame={} avg:{}", p.dest_base, p.w, p.h,
                     p.x, p.y, p.bpp, p.endian, p.frame, avg);
       }
       static const char* dump_wb = std::getenv("WC2010_DUMP_WB");
       static int dumped_wb = 0;
       if (dump_wb && p.bpp == 4 && dumped_wb < 400 && std::getenv("WC2010_WB_DIR") &&
-          (std::string(",") + dump_wb + ",").find(fmt::format(",{}x{},", p.w, p.h)) != std::string::npos) {
+          (std::string(",") + dump_wb + ",").find(std::format(",{}x{},", p.w, p.h)) != std::string::npos) {
         uint32_t row = (uint32_t(p.w) * 3 + 3) & ~3u;
         for (int pass = 0; pass < 2; ++pass) {
           std::vector<uint8_t> bmp(54 + size_t(row) * p.h, 0);
@@ -3929,7 +3929,7 @@ void RendererImpl::DrainWriteBacks(bool all, uint32_t fence) {
               if (pass == 0) { o[0] = s[2]; o[1] = s[1]; o[2] = s[0]; }  // bytes 0,1,2 as R,G,B
               else o[0] = o[1] = o[2] = s[3];
             }
-          std::ofstream(fmt::format("{}/wb-{:03}-{:08X}-{}x{}-f{}-{}.bmp", std::getenv("WC2010_WB_DIR"), dumped_wb,
+          std::ofstream(std::format("{}/wb-{:03}-{:08X}-{}x{}-f{}-{}.bmp", std::getenv("WC2010_WB_DIR"), dumped_wb,
                                     p.dest_base, p.w, p.h, p.frame, pass ? "a" : "rgb"), std::ios::binary)
               .write(reinterpret_cast<const char*>(bmp.data()), std::streamsize(bmp.size()));
         }
@@ -3958,14 +3958,14 @@ void RendererImpl::DrainWriteBacks(bool all, uint32_t fence) {
           for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) sum[b] += s[b];
         }
         std::string avg;
-        for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) avg += fmt::format(" {}", n ? sum[b] / n : 0);
+        for (uint32_t b = 0; b < std::min<uint32_t>(p.bpp, 16); ++b) avg += std::format(" {}", n ? sum[b] / n : 0);
         REXLOG_INFO("street4 wb-log {:08X} {}x{} at ({},{}) bpp={} endian={} frame={} avg:{}", p.dest_base, p.w, p.h,
                     p.x, p.y, p.bpp, p.endian, p.frame, avg);
       }
       static const char* dump_wb = std::getenv("STREET4_DUMP_WB");
       static int dumped_wb = 0;
       if (dump_wb && p.bpp == 4 && dumped_wb < 400 && std::getenv("STREET4_WB_DIR") &&
-          (std::string(",") + dump_wb + ",").find(fmt::format(",{}x{},", p.w, p.h)) != std::string::npos) {
+          (std::string(",") + dump_wb + ",").find(std::format(",{}x{},", p.w, p.h)) != std::string::npos) {
         uint32_t row = (uint32_t(p.w) * 3 + 3) & ~3u;
         for (int pass = 0; pass < 2; ++pass) {
           std::vector<uint8_t> bmp(54 + size_t(row) * p.h, 0);
@@ -3980,7 +3980,7 @@ void RendererImpl::DrainWriteBacks(bool all, uint32_t fence) {
               if (pass == 0) { o[0] = s[2]; o[1] = s[1]; o[2] = s[0]; }  // bytes 0,1,2 as R,G,B
               else o[0] = o[1] = o[2] = s[3];
             }
-          std::ofstream(fmt::format("{}/wb-{:03}-{:08X}-{}x{}-f{}-{}.bmp", std::getenv("STREET4_WB_DIR"), dumped_wb,
+          std::ofstream(std::format("{}/wb-{:03}-{:08X}-{}x{}-f{}-{}.bmp", std::getenv("STREET4_WB_DIR"), dumped_wb,
                                     p.dest_base, p.w, p.h, p.frame, pass ? "a" : "rgb"), std::ios::binary)
               .write(reinterpret_cast<const char*>(bmp.data()), std::streamsize(bmp.size()));
         }
@@ -4170,7 +4170,7 @@ void RendererImpl::Resolve(const GuestDevice& dev, const ResolveRequest& req) {
     static const char* dump_dir = std::getenv("WC2010_SHOT_DIR");
     static int surface_dumps = 0;
     if (dump_dir && surface_dumps < 200)
-      DumpTexture(src->texture.get(), fmt::format("{}/surface-{:03}-f{}-to-{:08X}.bmp", dump_dir, surface_dumps++,
+      DumpTexture(src->texture.get(), std::format("{}/surface-{:03}-f{}-to-{:08X}.bmp", dump_dir, surface_dumps++,
                                                   frame_, dev.reg(0x2319)));
   }
 #else /* street4 */
@@ -4181,7 +4181,7 @@ void RendererImpl::Resolve(const GuestDevice& dev, const ResolveRequest& req) {
     static const char* dump_dir = std::getenv("STREET4_SHOT_DIR");
     static int surface_dumps = 0;
     if (dump_dir && surface_dumps < 200)
-      DumpTexture(src->texture.get(), fmt::format("{}/surface-{:03}-f{}-to-{:08X}.bmp", dump_dir, surface_dumps++,
+      DumpTexture(src->texture.get(), std::format("{}/surface-{:03}-f{}-to-{:08X}.bmp", dump_dir, surface_dumps++,
                                                   frame_, dev.reg(0x2319)));
   }
 #endif /* PORT_GAME */
@@ -4309,7 +4309,7 @@ void RendererImpl::Resolve(const GuestDevice& dev, const ResolveRequest& req) {
 #else /* street4 wc2010 */
       if (dump_dir && TraceFrame(frame_) && dumps < 64)
 #endif /* PORT_GAME */
-        DumpTexture(dst->texture.get(), fmt::format("{}/resolve-{:02}-{:08X}-from-{:X}.bmp", dump_dir, dumps++,
+        DumpTexture(dst->texture.get(), std::format("{}/resolve-{:02}-{:08X}-from-{:X}.bmp", dump_dir, dumps++,
                                                      dest_base, src->edram_base));
     }
   }
@@ -4577,7 +4577,7 @@ void RendererImpl::Present(const uint8_t* fetch) {
             }
             return k * 100 / n;
           };
-          auto cand_name = [&](uint64_t f) { return fmt::format("{}/glitch-{:06}.bmp", shot_dir, f); };
+          auto cand_name = [&](uint64_t f) { return std::format("{}/glitch-{:06}.bmp", shot_dir, f); };
           if (glitch_cand) {
             uint32_t back = changed(grid, glitch_base);
             if (back <= std::max(10u, glitch_cand_percent / 3)) {
@@ -4601,11 +4601,11 @@ void RendererImpl::Present(const uint8_t* fetch) {
               for (int k = 0; k < 2; ++k)
                 for (int d = 0; d < 4; ++d)
                   if (glitch_events <= 6 && snap_[k][d].valid)
-                    DumpTexture(snap_[k][d].tex.get(), fmt::format("{}/glitch-{:06}-snap{}-{}.bmp", shot_dir, frame_, d,
+                    DumpTexture(snap_[k][d].tex.get(), std::format("{}/glitch-{:06}-snap{}-{}.bmp", shot_dir, frame_, d,
                                                                    k == mask_snap_cur_ ? "at" : "before"));
               for (int k = 0; k < 2 && glitch_events <= 3; ++k)
                 for (auto& [slot, srv] : pitch_srvs_[k])
-                  DumpSrv(srv.get(), fmt::format("{}/glitch-{:06}-pitch-t{}-{}.bmp", shot_dir, frame_, slot,
+                  DumpSrv(srv.get(), std::format("{}/glitch-{:06}-pitch-t{}-{}.bmp", shot_dir, frame_, slot,
                                                  k == mask_snap_cur_ ? "at" : "before"));
               if (glitch_events <= 6) {
                 // VS constant registers that differ: earlier pair (two normal frames), then normal vs glitch.
@@ -4617,7 +4617,7 @@ void RendererImpl::Present(const uint8_t* fetch) {
                   int n = 0;
                   for (int r = 0; r < 256; ++r)
                     if (std::memcmp(&a[r * 4], &b[r * 4], 16) && n++ < 40)
-                      m += fmt::format(" c{}=({:g},{:g},{:g},{:g})->({:g},{:g},{:g},{:g})", r, AsFloat(a[r * 4]),
+                      m += std::format(" c{}=({:g},{:g},{:g},{:g})->({:g},{:g},{:g},{:g})", r, AsFloat(a[r * 4]),
                                        AsFloat(a[r * 4 + 1]), AsFloat(a[r * 4 + 2]), AsFloat(a[r * 4 + 3]),
                                        AsFloat(b[r * 4]), AsFloat(b[r * 4 + 1]), AsFloat(b[r * 4 + 2]),
                                        AsFloat(b[r * 4 + 3]));
@@ -4634,14 +4634,14 @@ void RendererImpl::Present(const uint8_t* fetch) {
                   if (!c.valid) continue;
                   const char* ph = phase ? "post" : "pre";
                   if (c.color_srv)
-                    DumpSrv(c.color_srv.get(), fmt::format("{}/glitch-{:06}-pitch-rt-{}-{}.bmp", shot_dir, frame_, ph, when));
+                    DumpSrv(c.color_srv.get(), std::format("{}/glitch-{:06}-pitch-rt-{}-{}.bmp", shot_dir, frame_, ph, when));
                   if (phase == 0)
                     for (int slot = 0; slot < 32; ++slot)
                       if (pitch_srv_cap_[k][slot].valid)
                         DumpSrv(pitch_srv_cap_[k][slot].srv.get(),
-                                fmt::format("{}/glitch-{:06}-drawtime-t{}-{}.bmp", shot_dir, frame_, slot, when));
+                                std::format("{}/glitch-{:06}-drawtime-t{}-{}.bmp", shot_dir, frame_, slot, when));
                   if (c.depth)
-                    DumpDepth(c.depth.get(), fmt::format("{}/glitch-{:06}-pitch-ds-{}-{}.bmp", shot_dir, frame_, ph, when));
+                    DumpDepth(c.depth.get(), std::format("{}/glitch-{:06}-pitch-ds-{}-{}.bmp", shot_dir, frame_, ph, when));
                 }
               }
               if (glitch_events <= 6) {

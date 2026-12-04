@@ -40,7 +40,7 @@ Never attach game files.
 
 Xbox pads and every pad SDL knows work in the game and in the PC settings menu: DualShock 3/4, DualSense, Switch pads, USB adapters for PS2 and original Xbox pads. `tools/build_local.py` downloads `gamecontrollerdb.txt` (SDL_GameControllerDB, zlib license) next to the executable, so generic adapters get their button names. Only Xbox-type input was tested; no PlayStation pad or adapter has been tried on real hardware yet. The pad vibrates when the game asks for it; **Controller vibration** in the PC settings turns that off.
 
-Modern layout after Battlefield 6's defaults (during gameplay only; menus keep the original A = select, B = back). Pass `--bf2_modern_controls=false` after `play.py` for the original console layout.
+Modern shooter layout (during gameplay only; menus keep the original A = select, B = back). Pass `--port.modern_controls=false` after `play.py` for the original console layout.
 
 | Action | Controller | Keyboard / mouse |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Modern layout after Battlefield 6's defaults (during gameplay only; menus keep t
 | PC options | Back + Start | F1 |
 | Renderer debug capture | — | F12 |
 
-Mouse options: `--bf2_mouse_sensitivity=1.0`, `--bf2_mouse_invert=true`, `--bf2_mouse_look=false --mnk_mouse=true` (the SDK's mouse-as-right-stick instead). F12 writes the next frame (draw trace, render targets and every sampled texture with its mip levels) to `captures/<time>/` next to the executable, for bug reports.
+Mouse options: `--port.mouse_sensitivity=1.0`, `--port.mouse_invert=true`, `--port.mouse_look=false --hid.mnk_mouse=true` (the SDK's mouse-as-right-stick instead). F12 writes the next frame (draw trace, render targets and every sampled texture with its mip levels) to `captures/<time>/` next to the executable, for bug reports.
 
 ### PC settings
 

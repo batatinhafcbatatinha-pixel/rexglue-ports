@@ -22,18 +22,18 @@
 // Addresses and ABIs: NATIVE_PLAN.md and hle/d3d_functions.json.
 #endif /* PORT_GAME */
 
-#include <rex/hook.h>
+#include <format>
+#include <rex/ppc/hook.h>
 #include "../pc_settings.h"
 #if PORT_GAME == PORT_GAME_COPA2014
 #else /* street4 wc2010 */
 #include "post_effects.h"
 #endif /* PORT_GAME */
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 #include <rex/memory.h>
 #include <rex/runtime.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xthread.h>
-#include <fmt/format.h>
 #include <string>
 
 #include <algorithm>
@@ -98,7 +98,7 @@ void StartStatsThread() {
           auto t = ks->GetThreadByID(id);
           if (!t || !t->thread_state() || !t->thread_state()->context()) continue;
           auto* c = t->thread_state()->context();
-          lrs += fmt::format(" [{} lr={:08X} r3={:08X}]", id, c->lr, c->r3.u32);
+          lrs += std::format(" [{} lr={:08X} r3={:08X}]", id, c->lr, c->r3.u32);
         }
 #if PORT_GAME == PORT_GAME_COPA2014
         REXLOG_INFO("copa threads:{}", lrs);
@@ -790,7 +790,7 @@ REX_HOOK_RAW(FN_D3D_HOOKS_15) {
   if (Renderer::Get().tracing()) {
     std::string rects;
     for (uint32_t i = 0; i < std::min<uint32_t>(ctx.r5.u32, 8) && ValidGuest(ctx.r6.u32); ++i)
-      rects += fmt::format(" ({},{})-({},{})", LoadBE32(GuestPtr(base, ctx.r6.u32 + i * 16)),
+      rects += std::format(" ({},{})-({},{})", LoadBE32(GuestPtr(base, ctx.r6.u32 + i * 16)),
                            LoadBE32(GuestPtr(base, ctx.r6.u32 + i * 16 + 4)),
                            LoadBE32(GuestPtr(base, ctx.r6.u32 + i * 16 + 8)),
                            LoadBE32(GuestPtr(base, ctx.r6.u32 + i * 16 + 12)));

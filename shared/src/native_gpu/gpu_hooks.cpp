@@ -1,10 +1,11 @@
+#include <rex/memory/mapped_ptr.h>
 #include "port_game.h"
 #if PORT_GAME == PORT_GAME_BF2MC
 #include "../platform/native_byteorder.h"
 // bf2mc native GPU - replacements for the GPU-facing functions of the game's static Direct3D
 // library (addresses and semantics: analysis/d3d-map.md, analysis/native-gpu.md).
 //
-// No GPU emulator is loaded (ReXApp runs in detached mode, gpu_plugin is cleared in bf2mc_app.h):
+// No GPU emulator is loaded (the driver in gpu_driver.h only answers display registers and raises interrupts):
 // - The D3D device runs in its built-in "GPU-less" mode (device byte 0x28C1 bit 2, the state the
 //   library itself enters after a GPU hang): kickoffs are skipped and fences are written by the CPU
 //   when inserted. Command buffers are still built by the original code but never executed.
@@ -23,26 +24,26 @@
 // CPU bookkeeping remains AOT; draws/resolve/clear/present go to host D3D11.
 #endif /* PORT_GAME */
 #include "native_gpu.h"
+#include "../platform/native_host_window.h"
 #if PORT_GAME == PORT_GAME_BF2MC
 #include "../pc_settings.h"
 
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
-#include <rex/chrono/clock.h>
 #elif PORT_GAME == PORT_GAME_DORITOS
-#include "generated/default/doritoscrashcourse_init.h"
+#include "generated/default/port_init.h"
 #else /* madagascar3 */
-#include "generated/default/madagascar3_init.h"
+#include "generated/default/port_init.h"
 #endif /* PORT_GAME */
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/guest.h>
+#include <rex/utility.h>
 #if PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
-#include <rex/system/xmemory.h>
 #endif /* PORT_GAME */
-#include <rex/system/xthread.h>
-#include <rex/thread.h>
+#include <thread>
 #if PORT_GAME == PORT_GAME_BF2MC
 
 #else /* madagascar3 doritos */
@@ -68,11 +69,21 @@
 #endif /* PORT_GAME */
 
 namespace {
+// Set by the graphics driver (gpu_driver.h) when the title starts.
+rex::IGuestInterrupts* g_interrupts = nullptr;
+rex::ScopeGuard g_interrupt_thread;
+// Raises the game's graphics interrupt (the handler it registered with VdSetGraphicsInterruptCallback)
+// on the interrupt thread; the first failure of each kind is logged.
+void RaiseInterrupt(uint32_t source) {
+  auto result = g_interrupts->RaiseGraphicsInterrupt(source, 2);
+  static std::atomic<int> failures{0};
+  if (!result && failures.fetch_add(1) < 4)
+    REXLOG_ERROR("native gpu: graphics interrupt {} not raised: {}", source, result.error().message);
+}
 #if PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
 std::atomic<uint32_t> device{0};
 std::atomic<bool> running{false};
-rex::system::object_ref<rex::system::XHostThread> interrupt_thread;
 void* window_handle = nullptr;
 bool renderer_ready = false;
 std::mutex callbacks_mutex;
@@ -101,10 +112,10 @@ void* g_hwnd = nullptr;
 bool g_renderer_ready = false;
 
 uint8_t* Mem() {
-  if (!g_membase) g_membase = rex::system::kernel_state()->memory()->virtual_membase();
+  if (!g_membase) g_membase = REX_RUNTIME()->GetMembase().GetBase();
   return g_membase;
 #else /* madagascar3 doritos */
-uint8_t* Memory() { return rex::system::kernel_state()->memory()->virtual_membase(); }
+uint8_t* Memory() { return REX_RUNTIME()->GetMembase().GetBase(); }
 uint32_t Load(uint32_t a) {
   return rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr(Memory(), a));
 #endif /* PORT_GAME */
@@ -112,7 +123,7 @@ uint32_t Load(uint32_t a) {
 #if PORT_GAME == PORT_GAME_BF2MC
 uint32_t Load32(uint32_t a) {
   uint32_t v;
-  std::memcpy(&v, Mem() + a + (a >= 0xE0000000u ? 0x1000u : 0u), 4);
+  std::memcpy(&v, Mem() + a + rex::memory::detail::PhysicalHostOffset(a), 4);
   return native_host::ByteSwap32(v);
 #else /* madagascar3 doritos */
 void Store(uint32_t a, uint32_t value) {
@@ -122,21 +133,24 @@ void Store(uint32_t a, uint32_t value) {
 #if PORT_GAME == PORT_GAME_BF2MC
 void Store32(uint32_t a, uint32_t v) {
   v = native_host::ByteSwap32(v);
-  std::memcpy(Mem() + a + (a >= 0xE0000000u ? 0x1000u : 0u), &v, 4);
+  std::memcpy(Mem() + a + rex::memory::detail::PhysicalHostOffset(a), &v, 4);
 }
 
 #else /* madagascar3 doritos */
 #endif /* PORT_GAME */
 void EnsureRenderer() {
 #if PORT_GAME == PORT_GAME_BF2MC
+  if (!g_hwnd) g_hwnd = native_host::WindowHandle(REX_INTERFACE(rex::ui::IUISystem));
   if (!g_renderer_ready && g_hwnd) g_renderer_ready = bf2n::RendererInit(g_hwnd);
 #elif PORT_GAME == PORT_GAME_DORITOS
   if (!renderer_ready) {
+    if (!window_handle) window_handle = native_host::WindowHandle(REX_INTERFACE(rex::ui::IUISystem));
     renderer_ready = m3gpu::RendererInit(window_handle);
     if (!renderer_ready) throw std::runtime_error("Doritos native hardware D3D11 renderer unavailable");
   }
 #else /* madagascar3 */
   if (!renderer_ready) {
+    if (!window_handle) window_handle = native_host::WindowHandle(REX_INTERFACE(rex::ui::IUISystem));
     renderer_ready = m3gpu::RendererInit(window_handle);
     if (!renderer_ready) throw std::runtime_error("Madagascar native hardware D3D11 renderer unavailable");
   }
@@ -203,15 +217,10 @@ void DisplayWrite(void*, void*, uint32_t address, uint32_t value) {
   if (count.fetch_add(1) < 16) REXLOG_DEBUG("[m3native] display write {:08X}={:08X}", address, value);
 }
 void StartInterrupts() {
-  if (running.exchange(true)) return;
-  auto* ks = rex::system::kernel_state();
-  interrupt_thread = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(ks, 128 * 1024, 0, []() -> int {
-        auto* self = rex::system::XThread::GetCurrentThread();
-        self->SetActiveCpu(2);
-        auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
+  if (!g_interrupts || running.exchange(true)) return;
+  auto started = g_interrupts->StartHostThread("Native VBlank", [](std::stop_token stop) {
         auto next = std::chrono::steady_clock::now();
-        while (running.load()) {
+        while (running.load() && !stop.stop_requested()) {
           const uint32_t d = device.load();
           if (d) {
             for (;;) {
@@ -226,22 +235,21 @@ void StartInterrupts() {
                 Store(block + 0x10, cb.function);
                 Store(block + 0x14, cb.data);
                 uint64_t args[] = {1, d};
-                dispatcher->ExecuteInterrupt(self->thread_state(), 0x823C8638, args, 2);
+                RaiseInterrupt(uint32_t(args[0]));
               }
             }
             auto now = std::chrono::steady_clock::now();
             if (now >= next) {
               next = now + std::chrono::microseconds(16667);
               uint64_t args[] = {0, d};
-              dispatcher->ExecuteInterrupt(self->thread_state(), 0x823C8638, args, 2);
+              RaiseInterrupt(uint32_t(args[0]));
             }
           }
-          rex::thread::Sleep(std::chrono::milliseconds(1));
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        return 0;
-      }));
-  interrupt_thread->set_name("Doritos native VBlank");
-  interrupt_thread->Create();
+      });
+  if (started) g_interrupt_thread = std::move(*started);
+  else REXLOG_ERROR("native gpu: interrupt thread not started: {}", started.error().message);
 }
 // Waits until `interval` vblank periods (1/60 s) have passed since the previous flip; a late
 // frame restarts the schedule instead of rushing to catch up.
@@ -253,7 +261,7 @@ void PaceFlip(uint32_t interval) {
   if (next.time_since_epoch().count() == 0 || now > next + period) next = now;
   while ((now = clock::now()) < next) {
     const auto left = next - now;
-    if (left > std::chrono::milliseconds(2)) rex::thread::Sleep(std::chrono::milliseconds(1));
+    if (left > std::chrono::milliseconds(2)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     else std::this_thread::yield();
 #else /* madagascar3 */
 void DisplayWrite(void*, void*, uint32_t address, uint32_t value) {
@@ -261,15 +269,10 @@ void DisplayWrite(void*, void*, uint32_t address, uint32_t value) {
   if (count.fetch_add(1) < 16) REXLOG_DEBUG("[m3native] display write {:08X}={:08X}", address, value);
 }
 void StartInterrupts() {
-  if (running.exchange(true)) return;
-  auto* ks = rex::system::kernel_state();
-  interrupt_thread = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(ks, 128 * 1024, 0, []() -> int {
-        auto* self = rex::system::XThread::GetCurrentThread();
-        self->SetActiveCpu(2);
-        auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
+  if (!g_interrupts || running.exchange(true)) return;
+  auto started = g_interrupts->StartHostThread("Native VBlank", [](std::stop_token stop) {
         auto next = std::chrono::steady_clock::now();
-        while (running.load()) {
+        while (running.load() && !stop.stop_requested()) {
           const uint32_t d = device.load();
           if (d) {
             for (;;) {
@@ -284,22 +287,21 @@ void StartInterrupts() {
                 Store(block + 0x10, cb.function);
                 Store(block + 0x14, cb.data);
                 uint64_t args[] = {1, d};
-                dispatcher->ExecuteInterrupt(self->thread_state(), 0x822D3668, args, 2);
+                RaiseInterrupt(uint32_t(args[0]));
               }
             }
             auto now = std::chrono::steady_clock::now();
             if (now >= next) {
               next = now + std::chrono::microseconds(16667);
               uint64_t args[] = {0, d};
-              dispatcher->ExecuteInterrupt(self->thread_state(), 0x822D3668, args, 2);
+              RaiseInterrupt(uint32_t(args[0]));
             }
           }
-          rex::thread::Sleep(std::chrono::milliseconds(1));
+          std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        return 0;
-      }));
-  interrupt_thread->set_name("Madagascar native VBlank");
-  interrupt_thread->Create();
+      });
+  if (started) g_interrupt_thread = std::move(*started);
+  else REXLOG_ERROR("native gpu: interrupt thread not started: {}", started.error().message);
 }
 // Waits until `interval` vblank periods (1/60 s) have passed since the previous flip; a late
 // frame restarts the schedule instead of rushing to catch up.
@@ -311,7 +313,7 @@ void PaceFlip(uint32_t interval) {
   if (next.time_since_epoch().count() == 0 || now > next + period) next = now;
   while ((now = clock::now()) < next) {
     const auto left = next - now;
-    if (left > std::chrono::milliseconds(2)) rex::thread::Sleep(std::chrono::milliseconds(1));
+    if (left > std::chrono::milliseconds(2)) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     else std::this_thread::yield();
 #endif /* PORT_GAME */
   }
@@ -331,14 +333,10 @@ void FlushVertices(uint32_t d) {
 // --- Interrupt thread: 60 Hz vblank + immediate delivery of GPU callbacks ----------------------
 
 void StartInterruptThread() {
-  if (g_vblank_running.exchange(true)) return;
-  auto* ks = rex::system::kernel_state();
-  auto* thread = new rex::system::XHostThread(ks, 128 * 1024, 0, []() -> int {
-    auto* self = rex::system::XThread::GetCurrentThread();
-    self->SetActiveCpu(2);
-    auto* dispatcher = rex::system::kernel_state()->function_dispatcher();
+  if (!g_interrupts || g_vblank_running.exchange(true)) return;
+  auto started = g_interrupts->StartHostThread("Native VBlank", [](std::stop_token stop) {
     auto next = std::chrono::steady_clock::now();
-    while (g_vblank_running.load()) {
+    while (g_vblank_running.load() && !stop.stop_requested()) {
       // The rate can change while playing (settings menu): read it every tick.
       const auto period = std::chrono::microseconds(int64_t(1e6 / pcs::GuestRefreshHz()));
       uint32_t device = g_device.load();
@@ -357,7 +355,7 @@ void StartInterruptThread() {
           Store32(block + 16, cb.function);
           Store32(block + 20, cb.data);
           uint64_t args[] = {1, device};
-          dispatcher->ExecuteInterrupt(self->thread_state(), kInterruptHandler, args, 2);
+          RaiseInterrupt(uint32_t(args[0]));
         }
       }
       auto now = std::chrono::steady_clock::now();
@@ -365,14 +363,13 @@ void StartInterruptThread() {
         next += period;
         if (now - next > period * 4) next = now + period;
         uint64_t args[] = {0, device};  // source 0: vblank
-        dispatcher->ExecuteInterrupt(self->thread_state(), kInterruptHandler, args, 2);
+        RaiseInterrupt(uint32_t(args[0]));
       }
-      rex::thread::Sleep(std::chrono::milliseconds(1));
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    return 0;
   });
-  thread->set_name("bf2 VBlank");
-  thread->Create();
+  if (started) g_interrupt_thread = std::move(*started);
+  else REXLOG_ERROR("bf2native: interrupt thread not started: {}", started.error().message);
   REXLOG_INFO("bf2native: interrupt thread started (device {:08X})", g_device.load());
 }
 
@@ -383,16 +380,24 @@ namespace bf2n {
 #else /* madagascar3 doritos */
 namespace m3gpu {
 #endif /* PORT_GAME */
-void NativeGpuInstallMmio() {
+// The graphics driver (gpu_driver.h): the SDK owns the register range and asks here.
+void NativeGpuAttach(rex::IGuestInterrupts* interrupts) { g_interrupts = interrupts; }
+void NativeGpuDetach() {
+  g_interrupt_thread = {};
+  g_interrupts = nullptr;
+}
+uint32_t NativeGpuReadRegister(uint32_t index) {
 #if PORT_GAME == PORT_GAME_BF2MC
-  auto* memory = rex::system::kernel_state()->memory();
-  memory->AddVirtualMappedRange(0x7FC80000, 0xFFFF0000, 0x0000FFFF, nullptr, MmioRead,
-                                MmioWrite);
-  REXLOG_INFO("bf2native: display registers mapped, no GPU plugin");
+  return MmioRead(nullptr, nullptr, index * 4);
 #else /* madagascar3 doritos */
-  if (!rex::system::kernel_state()->memory()->AddVirtualMappedRange(
-          0x7FC80000, 0xFFFF0000, 0x0000FFFF, nullptr, DisplayRead, DisplayWrite))
-    throw std::runtime_error("Native display-register mapping failed");
+  return DisplayRead(nullptr, nullptr, index * 4);
+#endif /* PORT_GAME */
+}
+void NativeGpuWriteRegister(uint32_t index, uint32_t value) {
+#if PORT_GAME == PORT_GAME_BF2MC
+  MmioWrite(nullptr, nullptr, index * 4, value);
+#else /* madagascar3 doritos */
+  DisplayWrite(nullptr, nullptr, index * 4, value);
 #endif /* PORT_GAME */
 }
 #if PORT_GAME == PORT_GAME_BF2MC
@@ -434,10 +439,8 @@ REX_HOOK_RAW(sub_824841C8) {
 void NativeGpuSetWindow(void* hwnd) { window_handle = hwnd; }
 void NativeGpuShutdown() {
   running = false;
-  if (interrupt_thread) {
-    uint64_t timeout = uint64_t(-5000000);
-    if (interrupt_thread->Wait(0, 0, 0, &timeout) != 0) interrupt_thread->Terminate(0);
-    interrupt_thread.reset();
+  {
+    g_interrupt_thread = {};  // stops and joins the thread
 #endif /* PORT_GAME */
   }
 }
@@ -493,7 +496,7 @@ REX_HOOK_RAW(FN_GPU_HOOKS) {
   imm.shader = shader;
   imm.declaration = declaration;
   imm.declaration_id = Load32(declaration + 32);
-  const uint8_t* src = Mem() + start + (start >= 0xE0000000u ? 0x1000u : 0u);
+  const uint8_t* src = Mem() + start + rex::memory::detail::PhysicalHostOffset(start);
   imm.code.assign(src, src + size);
   ++imm.generation;
   static std::atomic<int> logs{0};

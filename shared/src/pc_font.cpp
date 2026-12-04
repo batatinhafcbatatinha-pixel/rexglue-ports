@@ -20,9 +20,10 @@
 
 #include "pc_font.h"
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
-#include <rex/system/lzx.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/title_paths.h>
+#include <rex/logging/log_category.h>
+#include "lzx_mspack.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -107,7 +108,7 @@ Bytes ChunkLzx(const Bytes& in) {
         stream.insert(stream.end(), in.begin() + p, in.begin() + p + n);
         p += n;
       }
-      Require(lzx_decompress(stream.data(), stream.size(), out.data() + written, want, 0x20000, nullptr, 0) == 0,
+      Require(pcs_lzx::Decompress(stream.data(), stream.size(), out.data() + written, want, 0x20000) == 0,
               "LZX error");
     } else {
       Require(size >= want, "short stored chunk");
@@ -156,8 +157,10 @@ std::wstring FamilyName(const Bytes& ttf) {
 void Rasterize(const Bytes& ttf, const std::string& entry, int pixels, pcs::ThemeFont& out);
 
 std::filesystem::path GameRoot(const char* fallback) {
-  auto cvar = rex::cvar::GetFlagByName("game_data_root");
-  if (!cvar.empty()) return std::filesystem::u8path(cvar);
+  if (auto* title = REX_RUNTIME()) {
+    std::filesystem::path root = title->GetTitlePaths().game_root.Get();
+    if (!root.empty()) return root;
+  }
   return std::filesystem::u8path(fallback);
 }
 

@@ -17,8 +17,8 @@
 #include <cstdint>
 #include <memory>
 
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
 
 namespace bf2n {
 
@@ -28,14 +28,14 @@ class WriteWatch {
   static constexpr uint32_t kPageCount = 0x20000000u >> kPageShift;
 
   bool Start() {
-    auto* memory = rex::system::kernel_state()->memory();
+    auto* memory = static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap());
     if (!memory) return false;
     stamps_ = std::make_unique<std::atomic<uint32_t>[]>(kPageCount);
     handle_ = memory->RegisterPhysicalMemoryInvalidationCallback(&Callback, this);
     return handle_ != nullptr;
   }
   ~WriteWatch() {
-    if (handle_) rex::system::kernel_state()->memory()->UnregisterPhysicalMemoryInvalidationCallback(handle_);
+    if (handle_) static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap())->UnregisterPhysicalMemoryInvalidationCallback(handle_);
   }
   bool active() const { return handle_ != nullptr && !disabled_; }
   // Called when a verification hash finds a change the stamps missed: some writer bypasses the
@@ -45,7 +45,7 @@ class WriteWatch {
   // Protects [address, address + size) and returns the stamp to compare against later.
   uint32_t Arm(uint32_t address, uint32_t size) {
     uint32_t stamp = clock_.load(std::memory_order_acquire);
-    rex::system::kernel_state()->memory()->EnablePhysicalMemoryAccessCallbacks(address, size, true, false);
+    static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap())->EnablePhysicalMemoryAccessCallbacks(address, size, true, false);
     return stamp;
   }
   // True when no page of the range was written since the arm that returned `stamp`.

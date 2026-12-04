@@ -12,13 +12,13 @@
 #include <windows.h>
 #include "platform/native_win32_posix.h"
 #endif
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
 #include <atomic>
 #include <cstdint>
 #include <cstring>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 #include <rex/memory.h>
 
 #include "pc_game_info.h"

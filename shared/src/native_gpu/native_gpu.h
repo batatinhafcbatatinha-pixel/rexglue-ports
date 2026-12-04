@@ -13,6 +13,8 @@
 
 #pragma once
 
+namespace rex { class IGuestInterrupts; }
+
 #include <cstdint>
 #include <vector>
 #if PORT_GAME == PORT_GAME_BF2MC
@@ -119,7 +121,10 @@ void RendererSetTiling(bool active, uint32_t width, uint32_t height);
 void RendererRequestCapture();
 
 // gpu_hooks.cpp
-void NativeGpuInstallMmio();
+void NativeGpuAttach(rex::IGuestInterrupts* interrupts);
+void NativeGpuDetach();
+uint32_t NativeGpuReadRegister(uint32_t index);
+void NativeGpuWriteRegister(uint32_t index, uint32_t value);
 void NativeGpuSetWindow(void* hwnd);
 #if PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */

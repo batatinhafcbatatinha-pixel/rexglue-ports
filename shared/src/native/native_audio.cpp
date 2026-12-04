@@ -51,8 +51,8 @@ extern "C" {
 
 #include <rex/audio/xma/context.h>
 #include <rex/audio/xma/helpers.h>
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include "pc_settings.h"
 #include <rex/runtime.h>
 #include <rex/system/function_dispatcher.h>

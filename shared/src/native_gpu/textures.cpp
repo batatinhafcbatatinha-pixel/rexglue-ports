@@ -8,7 +8,8 @@
 #include "textures.h"
 #include "texture_copy.h"
 
-#include <xxhash.h>
+#include <rex/hash.h>
+#include <span>
 
 #include <algorithm>
 #include <cmath>
@@ -598,12 +599,12 @@ TextureRanges TextureMemoryRanges(const TexFetch& t) {
 uint64_t HashTextureMemory(const uint8_t* mem, const TexFetch& t) {
 #if PORT_GAME == PORT_GAME_BF2MC
   TextureMemory r = TextureMemoryRanges(t);
-  uint64_t hash = XXH3_64bits(mem + r.base, r.base_size);
-  if (r.mip_size) hash ^= XXH3_64bits(mem + r.mip, r.mip_size) * 0x9E3779B97F4A7C15ull;
+  uint64_t hash = rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(mem + r.base), size_t(r.base_size)));
+  if (r.mip_size) hash ^= rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(mem + r.mip), size_t(r.mip_size))) * 0x9E3779B97F4A7C15ull;
 #else /* madagascar3 doritos */
   const TextureRanges r = TextureMemoryRanges(t);
-  uint64_t hash = XXH3_64bits(mem + r.base, r.base_bytes);
-  if (r.mip_bytes) hash ^= XXH3_64bits(mem + r.mip, r.mip_bytes) * 0x9E3779B97F4A7C15ull;
+  uint64_t hash = rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(mem + r.base), size_t(r.base_bytes)));
+  if (r.mip_bytes) hash ^= rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(mem + r.mip), size_t(r.mip_bytes))) * 0x9E3779B97F4A7C15ull;
 #endif /* PORT_GAME */
   return hash;
 }

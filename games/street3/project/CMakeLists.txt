@@ -22,6 +22,7 @@ rexglue_project(port OUTPUT_DIR generated/default)
 set(PORT_SOURCES
     src/main.cpp
     ${PORTS_SHARED}/src/pc_settings.cpp
+    ${PORTS_SHARED}/src/io_compat.cpp
     src/pc_theme.cpp
     src/post_effects.cpp
     src/native/gfx_system.cpp
@@ -53,9 +54,9 @@ target_link_libraries(game PRIVATE SDL3::SDL3-shared)
 # kit.json "ffmpeg_libs"); SDK 0.12 keeps its own FFmpeg inside rexkernel.
 set(FFMPEG_LIB_DIR "" CACHE PATH "Folder with the static libavcodec and libavutil")
 if(WIN32)
-    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" bcrypt)
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" "${FFMPEG_LIB_DIR}/mspack.lib" bcrypt)
 else()
-    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a")
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a" "${FFMPEG_LIB_DIR}/libmspack.a")
 endif()
 if(WIN32)
     target_link_libraries(game PRIVATE d3d11 dxgi)

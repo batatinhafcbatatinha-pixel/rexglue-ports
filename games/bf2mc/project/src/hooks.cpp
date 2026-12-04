@@ -1,8 +1,8 @@
 // bf2mc - game-specific mid-asm hooks (declared in bf2mc_config.toml [[midasm_hook]])
 
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 // Before `bl MmAllocatePhysicalMemoryEx` in the XPhysicalAlloc wrapper (0x82195060).
 // Protect without PAGE_READONLY/PAGE_READWRITE (e.g. 0x20000400 = WRITECOMBINE only) is

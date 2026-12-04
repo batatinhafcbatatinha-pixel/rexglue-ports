@@ -81,26 +81,17 @@ def prepare_sdk(local, sdk_dir):
     if sdk_dir:
         prefix = sdk_dir.resolve()
     else:
-        prefix = local / 'sdk' / SDK['folder']
+        prefix = local / 'sdk' / '0.12.0' / SDK['folder']
         if not (prefix / 'bin').is_dir():
             archive = download(SDK['url'], local / 'downloads' / Path(SDK['url']).name, SDK['sha256'])
             with zipfile.ZipFile(archive) as bundle:
-                bundle.extractall(local / 'sdk')
+                bundle.extractall(prefix.parent)
     if os.name != 'nt':
         tool = prefix / 'bin/rexglue'
         if tool.is_file():
             tool.chmod(tool.stat().st_mode | 0o111)
     if not (prefix / 'lib/cmake/rexglue').is_dir():
         raise ValueError(f'{prefix} is not a ReXGlue SDK install (lib/cmake/rexglue missing)')
-    # Keep host floating-point exceptions masked when the guest writes FPSCR (see patches/).
-    for patch in SDK.get('patches', []):
-        header = prefix / patch['file']
-        text = header.read_text(encoding='utf-8')
-        if patch['new'] not in text:
-            if patch['old'] not in text:
-                raise ValueError(f'Unexpected SDK version: cannot apply {patch["name"]} to {header}')
-            header.write_text(text.replace(patch['old'], patch['new'], 1), encoding='utf-8')
-            print('Applied SDK patch', patch['name'])
     return prefix
 
 
@@ -120,6 +111,28 @@ def prepare_ffmpeg_headers(local):
             destination = target.joinpath(*parts[1:])
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(bundle.extractfile(member).read())
+    return target
+
+
+def prepare_ffmpeg_libs(local):
+    """Static libavcodec/libavutil for the native XMA decoder and mspack for LZX (kit.json "ffmpeg_libs": from the SDK 0.10.1 package;
+    SDK 0.12 keeps its FFmpeg inside rexkernel). Returns the folder that holds them."""
+    pin = KIT['ffmpeg_libs']['mac' if MACOS else 'linux' if os.name != 'nt' else 'win']
+    target = local / 'ffmpeg-libs'
+    # mspack: the LZX decoder of the font loader (shared/src/pc_font.cpp), also gone from SDK 0.12's libraries.
+    names = (('libavcodec.lib', 'libavutil.lib', 'mspack.lib') if os.name == 'nt' else
+             ('libavcodec.a', 'libavutil.a', 'libmspack.a'))
+    if all((target / n).is_file() for n in names):
+        return target
+    archive = download(pin['url'], local / 'downloads' / Path(pin['url']).name, pin['sha256'])
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.namelist():
+            if Path(member).name in names and '/lib/' in member:
+                (target / Path(member).name).write_bytes(bundle.read(member))
+    missing = [n for n in names if not (target / n).is_file()]
+    if missing:
+        raise ValueError(f'{archive.name} has no {missing}')
     return target
 
 
@@ -269,6 +282,7 @@ def main():
     run([cmake, '-S', project, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
          '-DCMAKE_C_COMPILER=' + clang, '-DCMAKE_CXX_COMPILER=' + clangxx,
          '-DCMAKE_PREFIX_PATH=' + sdk.as_posix(),
+         '-DFFMPEG_LIB_DIR=' + prepare_ffmpeg_libs(local).as_posix(),
          '-DPORTS_SHARED=' + (ROOT.parents[1] / 'shared').as_posix(),  # project/ is built from a copy
          *(['-DDXVK_DIR=' + prepare_dxvk(local).as_posix()] if DXVK and os.name == 'nt' else []),
          *(['-DDXMT_DIR=' + args.dxmt_dir.resolve().as_posix(), '-DCMAKE_OSX_ARCHITECTURES=x86_64'] if MACOS else []),

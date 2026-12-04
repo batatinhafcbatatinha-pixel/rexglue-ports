@@ -21,21 +21,20 @@
 #include <set>
 #include <string>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/memory.h>
 
 #include "pc_settings.h"
+#include "io_compat.h"
+#include "sdk_export.h"
 
 namespace {
-
 using Thunk = void (*)(PPCContext&, uint8_t*);
 
-// The SDK's own export thunk (rexruntime.dll), called around our additions.
+// The SDK's own body (sdk_export.h), called around our additions; `name` carries the __imp__ prefix.
 Thunk SdkExport(const char* name) {
-  HMODULE runtime = GetModuleHandleW(L"rexruntime.dll");
-  if (!runtime) runtime = GetModuleHandleW(L"rexruntimerd.dll");
-  return runtime ? reinterpret_cast<Thunk>(GetProcAddress(runtime, name)) : nullptr;
+  return pcsdk::SdkExport(name + 7);
 }
 
 uint32_t Load32(uint8_t* base, uint32_t a) { return rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr(base, a)); }
@@ -90,21 +89,19 @@ REX_HOOK_RAW(__imp__NtCreateFile) {
   }
 }
 
-// NtReadFile(handle, event, apc, apc_context, io_status, buffer, length, offset)
-REX_HOOK_RAW(__imp__NtReadFile) {
-  static const Thunk sdk = SdkExport("__imp__NtReadFile");
-  const uint32_t handle = ctx.r3.u32, buffer = ctx.r8.u32, length = ctx.r9.u32;
-  sdk(ctx, base);
+// After each NtReadFile (io_compat.cpp calls it): renames the line in the text tables' reads.
+static void OnRead(uint8_t* base, uint32_t handle, uint32_t buffer, uint32_t length, uint32_t status) {
   bool loc;
   {
     std::lock_guard<std::mutex> lock(g_mu);
     loc = g_loc_handles.count(handle) != 0;
   }
-  if (loc && buffer && (ctx.r3.u32 == 0 || ctx.r3.u32 == 0x103)) {  // success or pending (done at once)
+  if (loc && buffer && (status == 0 || status == 0x103)) {  // success or pending (done at once)
     int n = RenameUtf16(rex::memory::GuestPtr(base, buffer), length, "XBOX LIVE GAME", "ONLINE GAME");
     if (n) REXLOG_INFO("[menu] XBOX LIVE GAME reads ONLINE GAME ({} copies)", n);
   }
 }
+static const bool g_read_observer = (pcsdk::SetReadObserver(OnRead), true);
 
 REX_HOOK_RAW(__imp__NtClose) {
   static const Thunk sdk = SdkExport("__imp__NtClose");

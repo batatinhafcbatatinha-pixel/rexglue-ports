@@ -10,7 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 #if PORT_GAME == PORT_GAME_COPA2014
 namespace copa {

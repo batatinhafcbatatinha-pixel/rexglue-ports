@@ -1,3 +1,4 @@
+#include "xxh_compat.h"
 #include "port_game.h"
 #include "../platform/native_byteorder.h"
 #include "../platform/native_host_window.h"
@@ -26,6 +27,7 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <format>
 #include <windows.h>
 #ifndef _WIN32
 #include "../platform/native_win32_posix.h"
@@ -57,10 +59,12 @@
 #else /* madagascar3 doritos */
 #endif /* PORT_GAME */
 
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
 
-#include <xxhash.h>
+#include <rex/hash.h>
+#include <span>
 
 #include <algorithm>
 #include <array>
@@ -152,7 +156,7 @@ constexpr uint32_t kIndexRingCount = 4u << 20;  // indices
 
 // --- Guest memory ----------------------------------------------------------------------------
 
-auto* Mem() { return rex::system::kernel_state()->memory(); }
+auto* Mem() { return static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap()); }
 inline uint32_t Be32(const uint8_t* p) {
   uint32_t v;
   std::memcpy(&v, p, 4);
@@ -496,7 +500,7 @@ enum class Kind { kPoints, kLines, kTris, kRects };
 #endif /* PORT_GAME */
 // capture, to the capture's trace.txt.
 #if PORT_GAME == PORT_GAME_BF2MC
-#define BF2_TRACE(...) TraceLine(fmt::format(__VA_ARGS__))
+#define BF2_TRACE(...) TraceLine(std::format(__VA_ARGS__))
 
 // Indices a draw can write straight into the index ring (no restart markers, host topology).
 struct DirectIndices {
@@ -506,9 +510,9 @@ struct DirectIndices {
   int32_t base_vertex = 0;
 };
 #elif PORT_GAME == PORT_GAME_DORITOS
-#define DORITOS_TRACE(...) TraceLine(fmt::format(__VA_ARGS__))
+#define DORITOS_TRACE(...) TraceLine(std::format(__VA_ARGS__))
 #else /* madagascar3 */
-#define MADAGASCAR3_TRACE(...) TraceLine(fmt::format(__VA_ARGS__))
+#define MADAGASCAR3_TRACE(...) TraceLine(std::format(__VA_ARGS__))
 #endif /* PORT_GAME */
 
 class Renderer {
@@ -1907,7 +1911,7 @@ void Renderer::SyncMirror(uint32_t address, uint32_t size, bool force) {
   if (!size) return;
   address &= 0x1FFFFFFFu;
   size = std::min(size, kPhysicalSize - address);
-  const uint8_t* phys = Mem()->physical_membase();
+  const uint8_t* phys = Mem()->GetPhysicalMembase();
   uint32_t first = address >> kChunkShift, last = (address + size - 1) >> kChunkShift;
   uint32_t run_start = UINT32_MAX;
   auto flush = [&](uint32_t end_chunk) {
@@ -2019,7 +2023,7 @@ void Renderer::LateSyncMirror() {
 #else /* madagascar3 */
   static const bool no_late = std::getenv("MADAGASCAR3_NO_LATE_SYNC") != nullptr;
 #endif /* PORT_GAME */
-  const uint8_t* phys = Mem()->physical_membase();
+  const uint8_t* phys = Mem()->GetPhysicalMembase();
   uint32_t late = 0;
   for (uint32_t c : frame_chunks_) {
     if (no_late) continue;
@@ -2114,13 +2118,13 @@ DXGI_FORMAT ResolveFormat(uint32_t tf) {
 // Cheap signature of the guest memory behind a resolve destination: detects the address being
 // reused for a CPU-written texture (the resolve itself never writes guest memory).
 uint64_t Renderer::GuestSignature(const TexFetch& f) {
-  const uint8_t* phys = Mem()->physical_membase();
+  const uint8_t* phys = Mem()->GetPhysicalMembase();
   uint32_t base = f.base_address() & 0x1FFFFFFFu;
   // Only the texture's own (tiled, 32x32-aligned) extent at 4 bytes per texel: neighbouring
   // memory can be CPU data that changes every frame.
   uint32_t extent = ((f.width() + 31) & ~31u) * ((f.height() + 31) & ~31u) * 4;
   uint32_t n = std::min<uint32_t>({64u * 1024, extent, kPhysicalSize - base});
-  return XXH3_64bits(phys + base, n);
+  return rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(phys + base), size_t(n)));
 }
 
 Resolved* Renderer::GetResolved(const TexFetch& f, float scale) {
@@ -2274,7 +2278,7 @@ ID3D11ShaderResourceView* Renderer::GetTexture(const TexFetch& f, TexDim want) {
   }
   if (t.checked_frame == frame_) return nullptr;
   t.checked_frame = frame_;
-  const uint8_t* phys = Mem()->physical_membase();
+  const uint8_t* phys = Mem()->GetPhysicalMembase();
 #if PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
   t.gen = TextureGen(f, true);  // watch before hashing: later writes bump the generation
@@ -2705,7 +2709,7 @@ void Renderer::Draw(uint32_t device, uint32_t prim, std::vector<uint32_t>& vids,
         Mem()->GetPhysicalAddress(source) == UINT32_MAX) {
       static uint32_t ring = 0, offset = 0;
       constexpr uint32_t kRing = 8u << 20;
-      if (!ring) ring = Mem()->SystemHeapAlloc(kRing, 0x1000, rex::memory::kSystemHeapPhysical);
+      if (!ring) ring = Mem()->SystemHeapAlloc(kRing, 0x1000, rex::kernel::kSystemHeapPhysical);
       if (ring) {
         if (offset + bytes > kRing) offset = 0;
         std::memcpy(Virt(ring + offset), Virt(source), bytes);
@@ -2902,7 +2906,7 @@ void Renderer::Draw(uint32_t device, uint32_t prim, std::vector<uint32_t>& vids,
     for (uint32_t arg : diagnostic_draw_args) info << ' ' << arg;
     info << "\nindex_max " << Reg(device, 0x2100) << " index_min " << Reg(device, 0x2101)
          << " index_offset " << Reg(device, 0x2102) << '\n';
-    const uint8_t* physical=Mem()->physical_membase();
+    const uint8_t* physical=Mem()->GetPhysicalMembase();
     for(uint32_t k=0;k<96;++k) {
       if(!((vs->info.vfetch_used[k>>6]>>(k&63))&1)) continue;
       uint32_t d0=st.xf[k*2],d1=st.xf[k*2+1],address=d0&0x1ffffffcu;
@@ -3082,7 +3086,7 @@ void Renderer::Draw(uint32_t device, uint32_t prim, std::vector<uint32_t>& vids,
 #else /* madagascar3 */
       MADAGASCAR3_TRACE("bf2trace:   UP vf95 {:08X} {:08X} bytes {} hash {:016X}", st.xf[190], st.xf[191], bytes,
 #endif /* PORT_GAME */
-                  XXH3_64bits(v, bytes));
+                  rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(v), size_t(bytes))));
       if (!out_dir_.empty() && bytes) {
         for (int r = 0; r < 4; ++r) {
           const uint8_t* cr = d + dev::kVsConstants + r * 16;
@@ -3777,7 +3781,7 @@ void Renderer::SetTiling(bool active, uint32_t width, uint32_t height) {
 // command list, so the recorded draws see the final contents.
 void Renderer::RefreshTextures() {
   PerfScope perf(2);
-  const uint8_t* phys = Mem()->physical_membase();
+  const uint8_t* phys = Mem()->GetPhysicalMembase();
   texture_hash_inputs_.clear();
 #if PORT_GAME == PORT_GAME_BF2MC
   texture_hash_verify_.clear();
@@ -4107,7 +4111,7 @@ void Renderer::DumpFrameTextures() {
               f.d[1], f.d[2], f.d[3], f.d[4], f.d[5]);
     if (f.dimension() == 3 && f.format() == 6) {
       HostTexture cube;
-      if (DecodeTexture(Mem()->physical_membase(), f, cube) && cube.format == DXGI_FORMAT_R8G8B8A8_UNORM) {
+      if (DecodeTexture(Mem()->GetPhysicalMembase(), f, cube) && cube.format == DXGI_FORMAT_R8G8B8A8_UNORM) {
         for (uint32_t face = 0; face < 6; ++face) {
           const auto& sub = cube.subs[face*cube.levels];
           char name[80];
@@ -4146,7 +4150,7 @@ void Renderer::Swap(uint32_t device, uint32_t front_texture) {
   // Traced frame: UP vertex data as it is when the frame executes (compare with up_<n>_draw.bin).
   for (const UpDump& u : up_dumps_) {
     const uint8_t* v = Virt(u.vertices);
-    uint64_t h = XXH3_64bits(v, u.bytes);
+    uint64_t h = rex::HashXXH3(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(v), size_t(u.bytes)));
 #if PORT_GAME == PORT_GAME_BF2MC
     BF2_TRACE("bf2trace: UP draw {} at swap hash {:016X}", u.draw, h);
 #elif PORT_GAME == PORT_GAME_DORITOS

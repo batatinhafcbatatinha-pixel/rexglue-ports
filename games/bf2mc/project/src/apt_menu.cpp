@@ -22,17 +22,17 @@
 // them (Ref = push instruction, position). The table comes from the USA disc's movies (scratchpad
 // aptgen2.py). bf2mc-pc.ini menu_no_jogo=0 keeps the original menus; BF2_APT_LOG=1 logs the
 // patches and the lines chosen.
-#include "generated/default/bf2mc_init.h"
+#include "generated/default/port_init.h"
 
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/memory.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
 
 #include "pc_settings.h"
 
@@ -82,8 +82,8 @@ const MoviePatch kMovies[] = {
 };
 
 uint32_t GuestAlloc(uint32_t size) {
-  uint32_t a = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
-  if (a) std::memset(rex::memory::GuestPtr(REX_KERNEL_MEMORY()->virtual_membase(), a), 0, size);
+  uint32_t a = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(size);
+  if (a) std::memset(rex::memory::GuestPtr(REX_RUNTIME()->GetMembase().GetBase(), a), 0, size);
   return a;
 }
 
@@ -254,7 +254,7 @@ REX_HOOK_RAW(sub_822BDF30) {
     static const uint32_t text = [] {
       const char* s = "PC SETTINGS";
       uint32_t a = GuestAlloc(64);
-      uint8_t* membase = REX_KERNEL_MEMORY()->virtual_membase();
+      uint8_t* membase = REX_RUNTIME()->GetMembase().GetBase();
       for (uint32_t i = 0; a && s[i]; ++i) rex::memory::store_and_swap<uint16_t>(rex::memory::GuestPtr(membase, a + 2 * i), uint16_t(s[i]));
       return a;
     }();

@@ -115,11 +115,13 @@ def prepare_ffmpeg_headers(local):
 
 
 def prepare_ffmpeg_libs(local):
-    """Static libavcodec/libavutil for the native XMA decoder (kit.json "ffmpeg_libs": from the SDK 0.10.1 package;
+    """Static libavcodec/libavutil for the native XMA decoder and mspack for LZX (kit.json "ffmpeg_libs": from the SDK 0.10.1 package;
     SDK 0.12 keeps its FFmpeg inside rexkernel). Returns the folder that holds them."""
     pin = KIT['ffmpeg_libs']['mac' if MACOS else 'linux' if os.name != 'nt' else 'win']
     target = local / 'ffmpeg-libs'
-    names = ('libavcodec.lib', 'libavutil.lib') if os.name == 'nt' else ('libavcodec.a', 'libavutil.a')
+    # mspack: the LZX decoder of the font loader (shared/src/pc_font.cpp), also gone from SDK 0.12's libraries.
+    names = (('libavcodec.lib', 'libavutil.lib', 'mspack.lib') if os.name == 'nt' else
+             ('libavcodec.a', 'libavutil.a', 'libmspack.a'))
     if all((target / n).is_file() for n in names):
         return target
     archive = download(pin['url'], local / 'downloads' / Path(pin['url']).name, pin['sha256'])
