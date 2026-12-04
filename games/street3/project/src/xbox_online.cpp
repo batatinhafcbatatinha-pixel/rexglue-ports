@@ -1,3 +1,4 @@
+#include "sdk_export.h"
 #include "platform/native_byteorder.h"
 // Xbox LIVE / network layer for the Xbox 360 ports (master copy: work/xbox-online; copied into
 // each port's src/). The SDK's network exports are stubs that tell the game there is no network
@@ -47,11 +48,7 @@
 #include <rex/logging/log_category.h>
 #include <rex/memory.h>
 #include <rex/kernel/title_runtime.h>
-#include <rex/system/xam/app_manager.h>
-#include <rex/system/xevent.h>
 #include <rex/kernel/heap.h>
-#include <rex/system/xsocket.h>
-#include <rex/system/xthread.h>
 #include <rex/kernel/types/status.h>
 
 #ifdef _WIN32
@@ -83,11 +80,7 @@ int WSAGetLastError() {
 
 namespace {
 
-using rex::system::XEvent;
-using rex::system::XSocket;
-using rex::system::XThread;
-using rex::X_HRESULT;
-using rex::X_RESULT;
+using namespace rex::kernel;
 
 // ---------------------------------------------------------------------------- settings
 
@@ -212,9 +205,15 @@ uint32_t Arg(PPCContext& ctx, uint8_t* base, int n) {
   return Load32(base, ctx.r1.u32 + 0x54 + (n - 8) * 8);
 }
 
-void SignalEvent(uint32_t handle) {
+using pcsdk::CallSdk;
+
+// NtSetEvent(handle, previous_state*) through the SDK, on a copy of the registers.
+void SignalEvent(PPCContext& ctx, uint8_t* base, uint32_t handle) {
   if (!handle) return;
-  if (auto ev = REX_KERNEL_OBJECTS()->LookupObject<XEvent>(handle)) ev->Set(0, false);
+  PPCContext call = ctx;
+  call.r3.u64 = handle;
+  call.r4.u64 = 0;
+  CallSdk("NtSetEvent", call, base);
 }
 
 // Logs the first `limit` occurrences of each message key.
@@ -333,7 +332,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetUnregisterInAddr) { ctx.r3.u64 = 0; }
 REX_HOOK_RAW(__imp__NetDll_XNetDnsLookup) {
   const std::string host = GuestString(base, ctx.r4.u32);
   const uint32_t event = ctx.r5.u32, out = ctx.r6.u32;
-  auto* memory = REX_KERNEL_MEMORY();
+  auto* memory = &REX_RUNTIME()->GetGuestHeap();
   uint32_t dns = memory->SystemHeapAlloc(40);
   std::memset(rex::memory::GuestPtr(base, dns), 0, 40);
   std::vector<uint32_t> found;
@@ -356,7 +355,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetDnsLookup) {
   Store32(base, dns + 4, uint32_t(found.size()));
   for (size_t i = 0; i < found.size(); ++i) std::memcpy(rex::memory::GuestPtr(base, dns + 8 + uint32_t(i) * 4), &found[i], 4);
   if (out) Store32(base, out, dns);
-  SignalEvent(event);
+  SignalEvent(ctx, base, event);
   ctx.r3.u64 = 0;
 }
 
@@ -369,7 +368,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetQosLookup) {
   const uint32_t event = Arg(ctx, base, 11), out = Arg(ctx, base, 12);
   const uint32_t count = OnlineEnabled() ? cxna + cina : 0;
   const uint32_t size = 8 + std::max<uint32_t>(count, 1) * 24;
-  uint32_t qos = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
+  uint32_t qos = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(size);
   std::memset(rex::memory::GuestPtr(base, qos), 0, size);
   Store32(base, qos, count);
   for (uint32_t i = 0; i < count; ++i) {
@@ -384,43 +383,7 @@ REX_HOOK_RAW(__imp__NetDll_XNetQosLookup) {
   }
   if (out) Store32(base, out, qos);
   if (LogOnce("qos")) REXLOG_INFO("[online] XNetQosLookup({} consoles, {} servers)", cxna, cina);
-  SignalEvent(event);
-  ctx.r3.u64 = 0;
-}
-
-// WSARecvFrom(caller, socket, WSABUF*, count, DWORD* received, DWORD* flags, sockaddr* from,
-// int* fromlen, overlapped, completion). Non-overlapped receive into the first buffer.
-REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
-  const uint32_t handle = Arg(ctx, base, 1), buffers = Arg(ctx, base, 2), received = Arg(ctx, base, 4);
-  const uint32_t flags_ptr = Arg(ctx, base, 5), from = Arg(ctx, base, 6), fromlen = Arg(ctx, base, 7);
-  const uint32_t overlapped = Arg(ctx, base, 8);
-  auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(handle);
-  if (!socket) {
-    XThread::SetLastError(0x2736);  // WSAENOTSOCK
-    ctx.r3.u64 = uint64_t(-1);
-    return;
-  }
-  if (overlapped && LogOnce("recvfrom-overlapped", 3))
-    REXLOG_WARN("[online] WSARecvFrom with OVERLAPPED: answered synchronously");
-  const uint32_t len = Load32(base, buffers), buf = Load32(base, buffers + 4);
-  rex::system::N_XSOCKADDR_IN native_from{};
-  uint32_t native_len = fromlen ? Load32(base, fromlen) : 0;
-  uint32_t flags = flags_ptr ? Load32(base, flags_ptr) : 0;
-  int n = socket->RecvFrom(rex::memory::GuestPtr(base, buf), len, flags, &native_from, fromlen ? &native_len : nullptr);
-  if (n < 0) {
-    XThread::SetLastError(WSAGetLastError());
-    ctx.r3.u64 = uint64_t(-1);
-    return;
-  }
-  if (received) Store32(base, received, uint32_t(n));
-  if (from) {
-    auto* x = reinterpret_cast<rex::system::XSOCKADDR_IN*>(rex::memory::GuestPtr(base, from));
-    x->sin_family = native_from.sin_family;
-    x->sin_port = native_from.sin_port;
-    x->sin_addr = native_from.sin_addr;
-    std::memset(x->x_sin_zero, 0, sizeof(x->x_sin_zero));
-  }
-  if (fromlen) Store32(base, fromlen, native_len);
+  SignalEvent(ctx, base, event);
   ctx.r3.u64 = 0;
 }
 
@@ -428,16 +391,19 @@ REX_HOOK_RAW(__imp__NetDll_WSARecvFrom) {
 
 // XamUserGetSigninState(user): 2 = signed in to Xbox LIVE.
 REX_HOOK_RAW(__imp__XamUserGetSigninState) {
-  const uint32_t user = ctx.r3.u32;
-  if (OnlineEnabled() && user == 0) {
+  if (OnlineEnabled() && ctx.r3.u32 == 0) {
     ctx.r3.u64 = 2;
     return;
   }
-  ctx.r3.u64 = user == 0 ? 1 : 0;  // the SDK's answer: user 0 signed in locally
+  CallSdk("XamUserGetSigninState", ctx, base);
 }
 
 // XamUserCheckPrivilege(user, mask, BOOL* result): every privilege granted.
 REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
+  if (!OnlineEnabled()) {
+    CallSdk("XamUserCheckPrivilege", ctx, base);
+    return;
+  }
   const uint32_t user = ctx.r3.u32, out = ctx.r5.u32;
   if (user != 0xFF && user >= 4) {
     ctx.r3.u64 = 0x57;  // X_ERROR_INVALID_PARAMETER
@@ -447,30 +413,8 @@ REX_HOOK_RAW(__imp__XamUserCheckPrivilege) {
     ctx.r3.u64 = 0x525;  // X_ERROR_NO_SUCH_USER
     return;
   }
-  if (out) Store32(base, out, OnlineEnabled() ? 1 : 0);
-  if (OnlineEnabled() && LogOnce("privilege", 4)) REXLOG_INFO("[online] privilege {:X} granted", ctx.r4.u32);
-  ctx.r3.u64 = 0;
-}
-
-// connect(caller, socket, sockaddr*, namelen): as the SDK, plus a log of where the game goes.
-REX_HOOK_RAW(__imp__NetDll_connect) {
-  const uint32_t handle = ctx.r4.u32, name = ctx.r5.u32, namelen = ctx.r6.u32;
-  auto socket = REX_KERNEL_OBJECTS()->LookupObject<XSocket>(handle);
-  if (!socket) {
-    XThread::SetLastError(0x2736);  // WSAENOTSOCK
-    ctx.r3.u64 = uint64_t(-1);
-    return;
-  }
-  rex::system::N_XSOCKADDR native(reinterpret_cast<const rex::system::XSOCKADDR*>(rex::memory::GuestPtr(base, name)));
-  if (OnlineEnabled()) {
-    const uint8_t* a = rex::memory::GuestPtr(base, name);
-    REXLOG_INFO("[online] connect to {}.{}.{}.{}:{}", a[4], a[5], a[6], a[7], (a[2] << 8) | a[3]);
-  }
-  if (XFAILED(socket->Connect(&native, int(namelen)))) {
-    XThread::SetLastError(WSAGetLastError());
-    ctx.r3.u64 = uint64_t(-1);
-    return;
-  }
+  if (out) Store32(base, out, 1);
+  if (LogOnce("privilege", 4)) REXLOG_INFO("[online] privilege {:X} granted", ctx.r4.u32);
   ctx.r3.u64 = 0;
 }
 
@@ -489,47 +433,26 @@ void Store64(uint8_t* base, uint32_t a, uint64_t v) { rex::memory::store_and_swa
 // XamUserGetSigninInfo(user, flags, X_USER_SIGNIN_INFO*): +0 xuid, +12 state, +24 name[16].
 REX_HOOK_RAW(__imp__XamUserGetSigninInfo) {
   const uint32_t user = ctx.r3.u32, info = ctx.r5.u32;
-  if (!info) {
-    ctx.r3.u64 = 0x80070057;  // X_E_INVALIDARG
-    return;
-  }
-  std::memset(rex::memory::GuestPtr(base, info), 0, 40);
-  if (user) {
-    ctx.r3.u64 = 0x80070525;  // X_E_NO_SUCH_USER
-    return;
-  }
-  const auto* profile = REX_KERNEL_STATE()->user_profile();
-  Store64(base, info, OnlineEnabled() ? OnlineXuid() : profile->xuid());
-  Store32(base, info + 12, OnlineEnabled() ? 2 : profile->signin_state());
-  std::strncpy(reinterpret_cast<char*>(rex::memory::GuestPtr(base, info + 24)), profile->name().c_str(), 15);
-  if (OnlineEnabled() && LogOnce("signininfo", 2)) REXLOG_INFO("[online] signed in to Xbox LIVE as {:016X}", OnlineXuid());
-  ctx.r3.u64 = 0;
+  CallSdk("XamUserGetSigninInfo", ctx, base);   // the profile's name and local state
+  if (!OnlineEnabled() || user || !info || ctx.r3.u32) return;
+  Store64(base, info, OnlineXuid());
+  Store32(base, info + 12, 2);
+  if (LogOnce("signininfo", 2)) REXLOG_INFO("[online] signed in to Xbox LIVE as {:016X}", OnlineXuid());
 }
 
 // XamUserGetXUID(user, type_mask, u64* out): mask 2/4 = online XUID.
 REX_HOOK_RAW(__imp__XamUserGetXUID) {
   const uint32_t user = ctx.r3.u32, mask = ctx.r4.u32, out = ctx.r5.u32;
+  if (!OnlineEnabled() || user != 0 || !out || !(mask & (2 | 4))) {
+    CallSdk("XamUserGetXUID", ctx, base);
+    return;
+  }
   if (!out) {
     ctx.r3.u64 = 0x80070057;
     return;
   }
-  uint64_t xuid = 0;
-  uint32_t result = 0x80070525;
-  if (user == 0) {
-    const auto* profile = REX_KERNEL_STATE()->user_profile();
-    uint32_t type = profile->type() & mask;
-    if (OnlineEnabled() && (mask & (2 | 4))) {
-      xuid = OnlineXuid();
-      result = 0;
-    } else if (type & (1 | 2 | 4)) {
-      xuid = profile->xuid();
-      result = 0;
-    }
-  } else if (user >= 4) {
-    result = 0x80070057;
-  }
-  Store64(base, out, xuid);
-  ctx.r3.u64 = result;
+  Store64(base, out, OnlineXuid());
+  ctx.r3.u64 = 0;
 }
 
 // ------------------------------------------------------------- Xbox LIVE service messages
@@ -561,40 +484,40 @@ bool HandleLiveMessage(uint8_t* base, uint32_t app, uint32_t message, uint32_t a
   return false;
 }
 
-X_HRESULT StartIoRequest(uint8_t* base, uint32_t app, uint32_t message, uint32_t overlapped, uint32_t buffer,
-                         uint32_t length) {
+// XMsgStartIORequest(Ex)(app, message, overlapped, buffer, length): a message this layer answers completes
+// at once through the SDK's XMsgCompleteIORequest; any other goes to the SDK's own body.
+void StartIoRequest(PPCContext& ctx, uint8_t* base, const char* sdk_name) {
+  const uint32_t overlapped = ctx.r5.u32;
   X_HRESULT result;
-  if (!HandleLiveMessage(base, app, message, buffer, length, &result)) {
-    result = REX_KERNEL_STATE()->app_manager()->DispatchMessageAsync(app, message, buffer, length);
-    if (result == X_E_NOTFOUND) {
-      result = X_E_INVALIDARG;
-      XThread::SetLastError(X_ERROR_NOT_FOUND);
-    }
+  if (!HandleLiveMessage(base, ctx.r3.u32, ctx.r4.u32, ctx.r6.u32, ctx.r7.u32, &result)) {
+    CallSdk(sdk_name, ctx, base);
+    return;
   }
   if (overlapped) {
-    REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped, result);
+    PPCContext call = ctx;
+    call.r3.u64 = overlapped;
+    call.r4.u64 = result;
+    call.r5.u64 = 0;
+    call.r6.u64 = 0;
+    CallSdk("XMsgCompleteIORequest", call, base);
     result = X_ERROR_IO_PENDING;
   }
-  if (result == X_ERROR_SUCCESS || result == X_ERROR_IO_PENDING) XThread::SetLastError(0);
-  return result;
+  ctx.r3.u64 = result;
 }
 
 }  // namespace
 
 // XMsgStartIORequest(app, message, overlapped, buffer, length)
-REX_HOOK_RAW(__imp__XMsgStartIORequest) {
-  ctx.r3.u64 = StartIoRequest(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
-}
+REX_HOOK_RAW(__imp__XMsgStartIORequest) { StartIoRequest(ctx, base, "XMsgStartIORequest"); }
 
 // XMsgStartIORequestEx(app, message, overlapped, buffer, length, unknown)
-REX_HOOK_RAW(__imp__XMsgStartIORequestEx) {
-  ctx.r3.u64 = StartIoRequest(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32);
-}
+REX_HOOK_RAW(__imp__XMsgStartIORequestEx) { StartIoRequest(ctx, base, "XMsgStartIORequestEx"); }
 
 // XMsgInProcessCall(app, message, arg1, arg2)
 REX_HOOK_RAW(__imp__XMsgInProcessCall) {
   X_HRESULT result;
-  if (!HandleLiveMessage(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, &result))
-    result = REX_KERNEL_STATE()->app_manager()->DispatchMessageSync(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
-  ctx.r3.u64 = result;
+  if (HandleLiveMessage(base, ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, &result))
+    ctx.r3.u64 = result;
+  else
+    CallSdk("XMsgInProcessCall", ctx, base);
 }

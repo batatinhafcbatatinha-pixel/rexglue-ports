@@ -7,7 +7,7 @@
  "kit_asset": null,
  "play": "Play-FIFA-Street-3.cmd",
  "setup": "../../tools/port-installer/setup/setup.ps1",
- "exe": ".local/build/fifastreet3.exe",
+ "exe": ".local/build/game.exe",
  "ini": ".local/build/fifastreet3-pc.ini",
  "section": "opcoes",
  "vulkan_dir": ".local/build/vulkan",

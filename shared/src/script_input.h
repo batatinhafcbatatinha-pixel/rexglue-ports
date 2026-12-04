@@ -56,7 +56,7 @@ class ScriptInputDriver final : public rex::hid::IInputDriver {
     out.push_back({kId, "Script pad"});
   }
   rex::Result<rex::hid::PadState> GetDeviceState(rex::hid::PadDeviceID id) override {
-    if (id != kId) return rex::Err(rex::ErrorCategory::kNotFound, "Unknown pad");
+    if (id != kId) return rex::Err<rex::hid::PadState>(rex::ErrorCategory::kNotFound, "Unknown pad");
     rex::hid::PadState state;
     Current(&state);
     return state;
@@ -87,7 +87,7 @@ class ScriptInputDriver final : public rex::hid::IInputDriver {
   }
 
   rex::Result<rex::hid::PadCapabilities> GetDeviceCapabilities(rex::hid::PadDeviceID id) override {
-    if (id != kId) return rex::Err(rex::ErrorCategory::kNotFound, "Unknown pad");
+    if (id != kId) return rex::Err<rex::hid::PadCapabilities>(rex::ErrorCategory::kNotFound, "Unknown pad");
     rex::hid::PadCapabilities caps;
     caps.supported = {0xF3FF, 255, 255, -64, -64, -64, -64};
     return caps;
@@ -153,7 +153,7 @@ class ScriptInputDriver final : public rex::hid::IInputDriver {
     static const struct { const char* name; uint16_t bit; } kMap[] = {
         {"A", kPadA}, {"B", kPadB}, {"X", kPadX},
         {"Y", kPadY}, {"START", kPadStart},
-        {"BACK", kPadBACK}, {"UP", kPadDPadUp},
+        {"BACK", kPadBack}, {"UP", kPadDPadUp},
         {"DOWN", kPadDPadDown}, {"LEFT", kPadDPadLeft},
         {"RIGHT", kPadDPadRight}, {"LB", kPadLeftShoulder},
         {"RB", kPadRightShoulder}, {"LS", kPadLeftThumb},

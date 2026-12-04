@@ -16,7 +16,7 @@ include_directories(${PORT_INPUT_DIR})
 set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
 
 find_package(rexglue 0.12 REQUIRED)
-rexglue_project(port)
+rexglue_project(port OUTPUT_DIR generated/default)
 
 # Sources
 set(PORT_SOURCES
@@ -47,7 +47,16 @@ else()
 endif()
 
 rexglue_setup_target(game)
-target_link_libraries(game PRIVATE rex::xxhash rex::libavcodec rex::libavutil)
+# The native audio output opens its own SDL3 stream (the SDK's SDL3, staged next to the executable).
+target_link_libraries(game PRIVATE SDL3::SDL3-shared)
+# libavcodec/libavutil for the XMA decoder: static libraries from the SDK 0.10.1 package (tools/build_local.py,
+# kit.json "ffmpeg_libs"); SDK 0.12 keeps its own FFmpeg inside rexkernel.
+set(FFMPEG_LIB_DIR "" CACHE PATH "Folder with the static libavcodec and libavutil")
+if(WIN32)
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" bcrypt)
+else()
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a")
+endif()
 if(WIN32)
     target_link_libraries(game PRIVATE d3d11 dxgi)
 endif()

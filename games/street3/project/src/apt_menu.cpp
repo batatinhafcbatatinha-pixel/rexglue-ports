@@ -146,7 +146,7 @@ void JumpTo(uint8_t* base, uint32_t site, uint32_t len, uint32_t target) {
   for (uint32_t a = operand + 4; a < site + len; ++a) p[a - site] = 0x17;
 }
 
-// Side call into the game (CallFrame keeps the hook's registers intact).
+// Side call into the game (rex::ppc::Call restores the hook's registers afterwards).
 REX_IMPORT(sub_82338370, g_intern_string, uint32_t(uint32_t));
 
 // Interns a NUL-terminated C string with the game's own string table and returns the APT value.
@@ -155,8 +155,7 @@ uint32_t InternString(PPCContext& parent, uint8_t* base, const char* text) {
   uint32_t mem = GuestAlloc(uint32_t(n + 1));
   if (!mem) return 0;
   std::memcpy(rex::memory::GuestPtr(base, mem), text, n + 1);
-  rex::ppc::CallFrame frame(parent);
-  return g_intern_string(frame, base, mem);
+  return g_intern_string(parent, base, mem);
 }
 
 // PcSetngGo is the marker the select patch compares with and the key its ltxt call carries.

@@ -1,3 +1,4 @@
+#include "sdk_export.h"
 #include "gfx_system.h"
 #include "renderer.h"
 #include "pc_settings.h"
@@ -16,7 +17,7 @@ NativeGraphicsSystem::NativeGraphicsSystem() { g_system = this; }
 NativeGraphicsSystem::~NativeGraphicsSystem() { Shutdown(); g_system = nullptr; }
 rex::Result<void> NativeGraphicsSystem::Initialize(rex::IDriverContext&) {
   if (!Renderer::Get().Initialize())
-    return rex::Err(rex::ErrorCategory::kGraphics, "Native renderer initialization failed");
+    return rex::Err(rex::ErrorCategory::kModule, "Native renderer initialization failed");
   return rex::Ok();
 }
 rex::Result<void> NativeGraphicsSystem::AttachTitle(const rex::TitleInfo& info,
@@ -28,7 +29,7 @@ rex::Result<void> NativeGraphicsSystem::AttachTitle(const rex::TitleInfo& info,
   Renderer::Get().AttachMemory(memory);
   audio_ = std::make_unique<fs3audio::NativeAudioSystem>(memory);
   REX_TRY_VOID(audio_->Setup(interrupts));
-  REX_TRY(thread, interrupts.StartHostThread("Native VBlank", [this](std::stop_token stop) {
+  REX_TRY(auto thread, interrupts.StartHostThread("Native VBlank", [this](std::stop_token stop) {
     auto next = std::chrono::steady_clock::now();
     while (!stop.stop_requested()) {
       auto period = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -71,10 +72,10 @@ rex::gpu::FrameStatus NativeGraphicsSystem::WaitForFrame(uint32_t timeout_ms) {
 }
 
 // Keep the kernel's interrupt registration and capture the native device alongside it.
-REX_IMPORT(__imp__VdSetGraphicsInterruptCallback, RegisterGraphicsInterrupt, void(uint32_t, uint32_t));
 REX_HOOK_RAW(__imp__VdSetGraphicsInterruptCallback) {
   const uint32_t device = ctx.r4.u32;
-  RegisterGraphicsInterrupt(ctx.r3.u32, device);
+  PPCContext call = ctx;
+  pcsdk::CallSdk("VdSetGraphicsInterruptCallback", call, base);
   fs3gfx::Renderer::Get().SetGuestDevice(device);
   if (device) fs3gfx::Renderer::Get().EnableGpulessMode(base, device);
 }

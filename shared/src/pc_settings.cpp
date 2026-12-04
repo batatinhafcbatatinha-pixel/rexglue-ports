@@ -853,7 +853,13 @@ TapBlock* Tap(bool create) {
   return block;
 }
 
-void PublishVibration() { Tap(true)->vibration.store(g_opt.vibration ? 1 : 0, std::memory_order_relaxed); }
+void ApplyVibration(bool enabled);
+// The SDK's vibration setting and SetVibration both take their own locks, so the menu thread may
+// change them while the game runs.
+void PublishVibration() {
+  Tap(true)->vibration.store(g_opt.vibration ? 1 : 0, std::memory_order_relaxed);
+  ApplyVibration(g_opt.vibration);
+}
 
 
 
@@ -883,6 +889,7 @@ void ApplyVibration(bool enabled) {
   auto* input = REX_INTERFACE(rex::hid::IInputSystem);
   if (input) {
     (void)input->GetSettings().vibration.Set(enabled);
+    // SetVibration holds the input system's lock: a motor running when the option goes off stops now.
     if (!enabled)
       for (uint32_t user = 0; user < 4; ++user) (void)input->SetVibration(user, {});
   }

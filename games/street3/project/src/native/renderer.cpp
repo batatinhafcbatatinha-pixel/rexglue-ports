@@ -5,6 +5,7 @@
 #define NOMINMAX
 #include "renderer.h"
 
+#include <format>
 #include <windows.h>
 #ifndef _WIN32
 #include "../platform/native_win32_posix.h"
@@ -1087,7 +1088,7 @@ struct Renderer::Impl {
       std::string list;
       int n = 0;
       for (auto& [b, c] : top)
-        if (c > 10 && n++ < 6) list += fmt::format(" {:08X}x{}", b, c);
+        if (c > 10 && n++ < 6) list += std::format(" {:08X}x{}", b, c);
       REXLOG_INFO("[native-gfx] textures/s: decoded {} ({} KB), unchanged {};{}", decoded, bytes / 1024, skipped, list);
       decoded = skipped = 0;
       bytes = 0;

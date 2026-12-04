@@ -9,6 +9,7 @@
 #include <chrono>
 #include <thread>
 
+#include <rex/ppc/call.h>
 #include <rex/ppc/hook.h>
 #include <rex/logging/log_category.h>
 
@@ -135,9 +136,8 @@ REX_HOOK_RAW(sub_8250A6B0) {
     REXLOG_INFO("[native-gfx] presentation interval mode {} -> {} vblank(s)", mode, interval);
   }
   uint32_t flags = (rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr(base, device + 0x2E44)) >> 23) & 0x7F;
-  rex::ppc::CallFrame frame(ctx);
-  frame.ctx.r3.u64 = (front & 0xFFFFF000u) | (interval << 8) | flags;
-  sub_8250A518(frame, base);
+  // The flip completion the GPU interrupt would run, on a frame of its own (registers restored after).
+  rex::ppc::Call<void>(ctx, base, sub_8250A518, uint32_t((front & 0xFFFFF000u) | (interval << 8) | flags));
   *rex::memory::GuestPtr(base, device + 0x2ABD) |= 0x10;
   UpdateMenuButton(base);
   PaceFlip(interval);

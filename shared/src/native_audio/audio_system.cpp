@@ -96,17 +96,17 @@ NativeAudioSystem::~NativeAudioSystem() {
 }
 
 rex::Result<void> NativeAudioSystem::Setup(rex::IGuestInterrupts& interrupts) {
-  if (!XmaEngine::Get().Initialize(memory_)) return rex::Err(rex::ErrorCategory::kAudio, "Native XMA initialization failed");
+  if (!XmaEngine::Get().Initialize(memory_)) return rex::Err(rex::ErrorCategory::kModule, "Native XMA initialization failed");
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
   if (!InstallXmaCommands(memory_)) {
     XmaEngine::Get().Shutdown();
-    return rex::Err(rex::ErrorCategory::kAudio, "Native XMA initialization failed");
+    return rex::Err(rex::ErrorCategory::kModule, "Native XMA initialization failed");
   }
 #endif /* PORT_GAME */
   if (!OpenDevice()) REXLOG_WARN("[native-audio] no audio device; frames will be discarded");
   running_ = true;
-  REX_TRY(worker, interrupts.StartHostThread("Native Audio", [this](std::stop_token stop) {
+  REX_TRY(auto worker, interrupts.StartHostThread("Native Audio", [this](std::stop_token stop) {
     std::stop_callback on_stop(stop, [this] { running_ = false; wake_.notify_all(); });
     WorkerMain();
   }));
@@ -159,14 +159,14 @@ X_STATUS NativeAudioSystem::RegisterClient(uint32_t callback, uint32_t callback_
       break;
     }
   }
-  if (index == kMaxClients) return X_STATUS_NO_MEMORY;
+  if (index == kMaxClients) return rex::kernel::X_STATUS_NO_MEMORY;
   auto* memory = memory_;
   Client& c = clients_[index];
   // The driver passes the callback a pointer to the argument, not the argument itself.
   c.callback_arg_ptr = memory->SystemHeapAlloc(4);
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
-  if (!c.callback_arg_ptr) return X_STATUS_NO_MEMORY;
+  if (!c.callback_arg_ptr) return rex::kernel::X_STATUS_NO_MEMORY;
 #endif /* PORT_GAME */
   rex::memory::store_and_swap<uint32_t>(memory->TranslateVirtual(c.callback_arg_ptr), callback_arg);
   c.callback = callback;
@@ -190,7 +190,7 @@ X_STATUS NativeAudioSystem::RegisterClient(uint32_t callback, uint32_t callback_
   *out_index = index;
   REXLOG_INFO("[native-audio] render client {} callback {:08X} arg {:08X}", index, callback, callback_arg);
   wake_.notify_one();
-  return X_STATUS_SUCCESS;
+  return rex::kernel::X_STATUS_SUCCESS;
 }
 
 void NativeAudioSystem::UnregisterClient(uint32_t index) {
@@ -428,11 +428,9 @@ void NativeAudioSystem::WorkerMain() {
 }
 
 void NativeAudioSystem::Shutdown() {
-  if (worker_) {
-    running_ = false;
-    wake_.notify_all();
-    worker_ = {};
-  }
+  running_ = false;
+  wake_.notify_all();
+  worker_.Reset();  // stops and joins the worker when one runs
   {
     std::lock_guard lock(lock_);
     for (auto& c : clients_) {

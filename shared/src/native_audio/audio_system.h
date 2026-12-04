@@ -43,7 +43,7 @@ namespace bf2audio {
 #else /* madagascar3 doritos */
 namespace m3audio {
 #endif /* PORT_GAME */
-using rex::X_STATUS;
+using rex::kernel::X_STATUS;
 
 class NativeAudioSystem final {
  public:

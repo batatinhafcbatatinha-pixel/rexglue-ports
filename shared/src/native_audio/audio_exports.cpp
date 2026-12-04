@@ -30,21 +30,14 @@
 #endif /* PORT_GAME */
 #include <thread>
 
+#include <rex/ppc/call.h>
 #include <rex/ppc/hook.h>
 #include <rex/logging/log_category.h>
 #include <rex/kernel/title_runtime.h>
 #include <rex/kernel/heap.h>
 #include <rex/kernel/types/status.h>
 
-#if PORT_GAME == PORT_GAME_STREET3
-#include "generated/default/fifastreet3_init.h"
-#elif PORT_GAME == PORT_GAME_BF2MC
-#include "generated/default/bf2mc_init.h"
-#elif PORT_GAME == PORT_GAME_DORITOS
-#include "generated/default/doritoscrashcourse_init.h"
-#else /* madagascar3 */
-#include "generated/default/madagascar3_init.h"
-#endif /* PORT_GAME */
+#include "generated/default/port_init.h"   // every port project is named "port" (SDK 0.12 template)
 #include "audio_system.h"
 #include "xma_engine.h"
 #include "xma_fields.h"
@@ -55,6 +48,7 @@ REX_EXTERN(sub_824D5990);  // XMAPlayback: reset one stream's context copy
 #else /* bf2mc madagascar3 doritos */
 #endif /* PORT_GAME */
 using namespace rex;
+using namespace rex::kernel;
 #if PORT_GAME == PORT_GAME_STREET3
 using fs3audio::Ctx;
 using fs3audio::XmaEngine;
@@ -78,7 +72,7 @@ inline void Store16(uint8_t* base, uint32_t a, uint16_t v) { rex::memory::store_
 #if PORT_GAME == PORT_GAME_BF2MC
 
 uint32_t Physical(uint32_t virtual_address) {
-  return virtual_address ? REX_KERNEL_MEMORY()->GetPhysicalAddress(virtual_address) : 0;
+  return virtual_address ? static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap())->GetPhysicalAddress(virtual_address) : 0;
 }
 
 int ContextIndex(uint32_t context) {
@@ -117,7 +111,7 @@ uint32_t ReadField(uint8_t* base, uint32_t context, xf::Field f) {
 
 #if PORT_GAME == PORT_GAME_STREET3
 uint32_t Physical(uint32_t virtual_address) {
-  return virtual_address ? REX_KERNEL_MEMORY()->GetPhysicalAddress(virtual_address) : 0;
+  return virtual_address ? static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap())->GetPhysicalAddress(virtual_address) : 0;
 }
 
 int ContextIndex(uint32_t context) {
@@ -689,10 +683,7 @@ REX_HOOK_RAW(sub_824D5DA0) {
       }
       SyncFromHardware(s);
       for (uint32_t i = 0; i < s.count(); i++) {
-        rex::ppc::CallFrame frame(ctx);
-        frame.ctx.r3.u64 = s.object;
-        frame.ctx.r4.u64 = i;
-        sub_824D5990(frame, base);
+        rex::ppc::Call<void>(ctx, base, sub_824D5990, uint32_t(s.object), uint32_t(i));
       }
       s.set_flags(s.flags() | 0x80000);
       ctx.r3.u64 = 1;

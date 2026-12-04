@@ -14,8 +14,9 @@
 
 namespace fs3gfx {
 
-using namespace rex::graphics;
-using namespace rex::graphics::ucode;
+using namespace rex::xenos;
+namespace xenos = rex::xenos;
+using namespace rex::xenos::ucode;
 
 namespace {
 
@@ -259,20 +260,20 @@ void Translator::Prescan() {
     UnpackControlFlowInstructions(&s_.ucode[i * 3], pair);
     for (auto& cf : pair) {
       cf_.push_back(cf);
-      switch (cf.opcode()) {
+      switch (cf.GetOpcode()) {
         case ControlFlowOpcode::kExec:
         case ControlFlowOpcode::kExecEnd:
-          limit = std::min(limit, cf.exec.address() * 3);
+          limit = std::min(limit, cf.exec.GetAddress() * 3);
           break;
         case ControlFlowOpcode::kCondExec:
         case ControlFlowOpcode::kCondExecEnd:
         case ControlFlowOpcode::kCondExecPredClean:
         case ControlFlowOpcode::kCondExecPredCleanEnd:
-          limit = std::min(limit, cf.cond_exec.address() * 3);
+          limit = std::min(limit, cf.cond_exec.GetAddress() * 3);
           break;
         case ControlFlowOpcode::kCondExecPred:
         case ControlFlowOpcode::kCondExecPredEnd:
-          limit = std::min(limit, cf.cond_exec_pred.address() * 3);
+          limit = std::min(limit, cf.cond_exec_pred.GetAddress() * 3);
           break;
         default:
           break;
@@ -281,8 +282,8 @@ void Translator::Prescan() {
   }
   // Relative register use anywhere forces the temp array.
   for (auto& cf : cf_) {
-    if (!IsControlFlowOpcodeExec(cf.opcode())) continue;
-    uint32_t address = cf.exec.address(), count = cf.exec.count(), seq = cf.exec.sequence();
+    if (!IsControlFlowOpcodeExec(cf.GetOpcode())) continue;
+    uint32_t address = cf.exec.GetAddress(), count = cf.exec.GetCount(), seq = cf.exec.GetSequence();
     for (uint32_t i = 0; i < count; i++, seq >>= 2) {
       uint32_t at = (address + i) * 3;
       if (at + 2 >= s_.ucode.size()) break;
@@ -290,22 +291,22 @@ void Translator::Prescan() {
       if (seq & 1) {
         FetchInstruction f;
         std::memcpy(&f, w, sizeof(f));
-        if (f.is_dest_relative() || f.is_src_relative()) temps_array_ = true;
+        if (f.IsDestRelative() || f.IsSrcRelative()) temps_array_ = true;
       } else {
         AluInstruction a;
         std::memcpy(&a, w, sizeof(a));
-        if (a.is_vector_dest_relative() || (a.is_scalar_dest_relative() && !a.is_export())) temps_array_ = true;
+        if (a.IsVectorDestRelative() || (a.IsScalarDestRelative() && !a.IsExport())) temps_array_ = true;
         for (uint32_t k = 1; k <= 3; k++) {
-          if (a.src_is_temp(k) && AluInstruction::is_src_temp_relative(a.src_reg(k))) temps_array_ = true;
+          if (a.IsSrcTemp(k) && AluInstruction::IsSrcTempRelative(a.GetSrcReg(k))) temps_array_ = true;
         }
-        if (a.is_export() && !is_ps_) {
-          uint32_t d = a.vector_dest();
+        if (a.IsExport() && !is_ps_) {
+          uint32_t d = a.GetVectorDest();
           if (d < 16) exported_interpolators_.insert(d);
           if (d == 62) exports_position_ = true;
           if (d == 63) exports_point_size_ = true;
         }
-        if (a.is_export() && (a.vector_dest() == kExportAddress || (a.vector_dest() >= kExportData0 &&
-                                                                    a.vector_dest() < kExportData0 + 5))) {
+        if (a.IsExport() && (a.GetVectorDest() == kExportAddress || (a.GetVectorDest() >= kExportData0 &&
+                                                                    a.GetVectorDest() < kExportData0 + 5))) {
           uses_memexport_ = true;
         }
       }
@@ -314,44 +315,44 @@ void Translator::Prescan() {
 }
 
 std::string Translator::AluOperand(const AluInstruction& alu, uint32_t i) const {
-  uint32_t reg = alu.src_reg(i);
+  uint32_t reg = alu.GetSrcReg(i);
   std::string base;
   bool abs;
-  if (alu.src_is_temp(i)) {
-    base = Temp(AluInstruction::src_temp_reg(reg), AluInstruction::is_src_temp_relative(reg));
-    abs = AluInstruction::is_src_temp_value_absolute(reg);
+  if (alu.IsSrcTemp(i)) {
+    base = Temp(AluInstruction::GetSrcTempReg(reg), AluInstruction::IsSrcTempRelative(reg));
+    abs = AluInstruction::IsSrcTempValueAbsolute(reg);
   } else {
-    base = ConstRef(reg, alu.src_const_is_addressed(i), alu.is_const_address_register_relative());
-    abs = alu.abs_constants();
+    base = ConstRef(reg, alu.IsSrcConstAddressed(i), alu.IsConstAddressRegisterRelative());
+    abs = alu.HasAbsConstants();
   }
-  uint32_t swz = alu.src_swizzle(i);
+  uint32_t swz = alu.GetSrcSwizzle(i);
   std::string sw = ".";
   for (uint32_t c = 0; c < 4; c++) sw += kComp[AluInstruction::GetSwizzledComponentIndex(swz, c)];
   std::string v = abs ? "abs(" + base + ")" : base;
   v += sw;
-  if (alu.src_negate(i)) v = "(-" + v + ")";
+  if (alu.IsSrcNegated(i)) v = "(-" + v + ")";
   return v;
 }
 
 void Translator::EmitAlu(const AluInstruction& alu) {
-  bool predicated = alu.is_predicated();
+  bool predicated = alu.IsPredicated();
   if (predicated) {
-    Line(Format("if (p0 == %s) {", alu.predicate_condition() ? "true" : "false"));
+    Line(Format("if (p0 == %s) {", alu.GetPredicateCondition() ? "true" : "false"));
     indent_++;
   } else {
     Line("{");
     indent_++;
   }
-  AluVectorOpcode vop = alu.vector_opcode();
-  AluScalarOpcode sop = alu.scalar_opcode();
-  bool is_export = alu.is_export();
+  AluVectorOpcode vop = alu.GetVectorOpcode();
+  AluScalarOpcode sop = alu.GetScalarOpcode();
+  bool is_export = alu.IsExport();
   uint32_t vmask = alu.GetVectorOpResultWriteMask();
   uint32_t smask = alu.GetScalarOpResultWriteMask();
 
   // Which vector ops have effects even with an empty write mask.
   bool vector_side_effect = (vop >= AluVectorOpcode::kSetpEqPush && vop <= AluVectorOpcode::kKillNe) ||
                             vop == AluVectorOpcode::kMaxA;
-  bool do_vector = vmask != 0 || vector_side_effect || (is_export && alu.vector_write_mask() != 0);
+  bool do_vector = vmask != 0 || vector_side_effect || (is_export && alu.GetVectorWriteMask() != 0);
   bool vector_sets_p0 = vop >= AluVectorOpcode::kSetpEqPush && vop <= AluVectorOpcode::kSetpGePush;
   bool scalar_sets_p0 = sop >= AluScalarOpcode::kSetpEq && sop <= AluScalarOpcode::kSetpRstr;
 
@@ -420,7 +421,7 @@ void Translator::EmitAlu(const AluInstruction& alu) {
         e = "float4(0.0, 0.0, 0.0, 0.0)";
         break;
     }
-    if (alu.vector_clamp()) e = "saturate(" + e + ")";
+    if (alu.IsVectorClamped()) e = "saturate(" + e + ")";
     Line("float4 xe_v = " + e + ";");
   }
 
@@ -429,37 +430,37 @@ void Translator::EmitAlu(const AluInstruction& alu) {
     // Scalar operands: a = W-relative component, b = X-relative component of src3.
     std::string a, b;
     bool const_scalar = sop >= AluScalarOpcode::kMulsc0 && sop <= AluScalarOpcode::kSubsc1;
-    uint32_t swz = alu.src_swizzle(3);
+    uint32_t swz = alu.GetSrcSwizzle(3);
     char ca = kComp[((swz >> 6) + 3) & 3];
     char cb = kComp[swz & 3];
     if (const_scalar) {
-      std::string cst = ConstRef(alu.src_reg(3), alu.src_const_is_addressed(3), alu.is_const_address_register_relative());
-      std::string tmp = Temp(alu.scalar_const_reg_op_src_temp_reg(), false);
-      if (alu.abs_constants()) {
+      std::string cst = ConstRef(alu.GetSrcReg(3), alu.IsSrcConstAddressed(3), alu.IsConstAddressRegisterRelative());
+      std::string tmp = Temp(alu.GetScalarConstRegOpSrcTempReg(), false);
+      if (alu.HasAbsConstants()) {
         cst = "abs(" + cst + ")";
         tmp = "abs(" + tmp + ")";
       }
       a = cst + "." + ca;
       b = tmp + "." + cb;
-      if (alu.src_negate(3)) {
+      if (alu.IsSrcNegated(3)) {
         a = "(-" + a + ")";
         b = "(-" + b + ")";
       }
     } else {
       std::string src;
       bool abs;
-      uint32_t reg = alu.src_reg(3);
-      if (alu.src_is_temp(3)) {
-        src = Temp(AluInstruction::src_temp_reg(reg), AluInstruction::is_src_temp_relative(reg));
-        abs = AluInstruction::is_src_temp_value_absolute(reg);
+      uint32_t reg = alu.GetSrcReg(3);
+      if (alu.IsSrcTemp(3)) {
+        src = Temp(AluInstruction::GetSrcTempReg(reg), AluInstruction::IsSrcTempRelative(reg));
+        abs = AluInstruction::IsSrcTempValueAbsolute(reg);
       } else {
-        src = ConstRef(reg, alu.src_const_is_addressed(3), alu.is_const_address_register_relative());
-        abs = alu.abs_constants();
+        src = ConstRef(reg, alu.IsSrcConstAddressed(3), alu.IsConstAddressRegisterRelative());
+        abs = alu.HasAbsConstants();
       }
       if (abs) src = "abs(" + src + ")";
       a = src + "." + ca;
       b = src + "." + cb;
-      if (alu.src_negate(3)) {
+      if (alu.IsSrcNegated(3)) {
         a = "(-" + a + ")";
         b = "(-" + b + ")";
       }
@@ -545,13 +546,13 @@ void Translator::EmitAlu(const AluInstruction& alu) {
       default: e = "0.0"; break;
     }
     (void)sets_p0;
-    if (alu.scalar_clamp()) e = "saturate(" + e + ")";
+    if (alu.IsScalarClamped()) e = "saturate(" + e + ")";
     Line("float xe_s = " + e + ";");
   }
 
   // --- writes ---
   if (is_export) {
-    uint32_t dest = alu.vector_dest();
+    uint32_t dest = alu.GetVectorDest();
     uint32_t zero_mask = alu.GetConstant0WriteMask();
     uint32_t one_mask = alu.GetConstant1WriteMask();
     std::string target;
@@ -593,14 +594,14 @@ void Translator::EmitAlu(const AluInstruction& alu) {
       std::string m;
       for (uint32_t c = 0; c < 4; c++)
         if (vmask & (1u << c)) m += kComp[c];
-      Line(Format("%s.%s = xe_v.%s;", Temp(alu.vector_dest(), alu.is_vector_dest_relative()).c_str(), m.c_str(),
+      Line(Format("%s.%s = xe_v.%s;", Temp(alu.GetVectorDest(), alu.IsVectorDestRelative()).c_str(), m.c_str(),
                   m.c_str()));
     }
     if (smask) {
       std::string m;
       for (uint32_t c = 0; c < 4; c++)
         if (smask & (1u << c)) m += kComp[c];
-      Line(Format("%s.%s = xe_s;", Temp(alu.scalar_dest(), alu.is_scalar_dest_relative()).c_str(), m.c_str()));
+      Line(Format("%s.%s = xe_s;", Temp(alu.GetScalarDest(), alu.IsScalarDestRelative()).c_str(), m.c_str()));
     }
   }
   if (do_scalar && sop != AluScalarOpcode::kRetainPrev) Line("xe_ps = xe_s;");
@@ -622,16 +623,16 @@ void Translator::EmitAlu(const AluInstruction& alu) {
 }
 
 void Translator::EmitVertexFetch(const VertexFetchInstruction& vf, uint32_t address) {
-  if (vf.is_predicated()) {
-    Line(Format("if (p0 == %s) {", vf.predicate_condition() ? "true" : "false"));
+  if (vf.IsPredicated()) {
+    Line(Format("if (p0 == %s) {", vf.GetPredicateCondition() ? "true" : "false"));
   } else {
     Line("{");
   }
   indent_++;
-  if (!vf.is_mini_fetch()) {
-    std::string src = Temp(vf.src(), vf.is_src_relative());
-    char comp = kComp[vf.src_swizzle() & 3];
-    if (vf.is_index_rounded()) Line(Format("xe_vindex = (int)floor(%s.%c + 0.5);", src.c_str(), comp));
+  if (!vf.IsMiniFetch()) {
+    std::string src = Temp(vf.GetSrcReg(), vf.IsSrcRelative());
+    char comp = kComp[vf.GetSrcSwizzle() & 3];
+    if (vf.IsIndexRounded()) Line(Format("xe_vindex = (int)floor(%s.%c + 0.5);", src.c_str(), comp));
     else Line(Format("xe_vindex = (int)floor(%s.%c);", src.c_str(), comp));
   }
   const VertexInputElement* in = nullptr;
@@ -752,8 +753,8 @@ void Translator::EmitVertexFetch(const VertexFetchInstruction& vf, uint32_t addr
     value = "float4(" + swz + ")";
   }
   Line("float4 xe_f = " + value + ";");
-  std::string dst = Temp(vf.dest(), vf.is_dest_relative());
-  uint32_t dswz = vf.dest_swizzle();
+  std::string dst = Temp(vf.GetDest(), vf.IsDestRelative());
+  uint32_t dswz = vf.GetDestSwizzle();
   for (uint32_t c = 0; c < 4; c++) {
     uint32_t sel = (dswz >> (c * 3)) & 7;
     if (sel == 7) continue;
@@ -766,17 +767,17 @@ void Translator::EmitVertexFetch(const VertexFetchInstruction& vf, uint32_t addr
 }
 
 void Translator::EmitTextureFetch(const TextureFetchInstruction& tf) {
-  FetchOpcode op = tf.opcode();
-  if (tf.is_predicated()) {
-    Line(Format("if (p0 == %s) {", tf.predicate_condition() ? "true" : "false"));
+  FetchOpcode op = tf.GetOpcode();
+  if (tf.IsPredicated()) {
+    Line(Format("if (p0 == %s) {", tf.GetPredicateCondition() ? "true" : "false"));
   } else {
     Line("{");
   }
   indent_++;
-  std::string src = Temp(tf.src(), tf.is_src_relative());
-  uint32_t sswz = tf.src_swizzle();
+  std::string src = Temp(tf.GetSrcReg(), tf.IsSrcRelative());
+  uint32_t sswz = tf.GetSrcSwizzle();
   std::string coord = Format("%s.%c%c%c", src.c_str(), kComp[sswz & 3], kComp[(sswz >> 2) & 3], kComp[(sswz >> 4) & 3]);
-  if (op == FetchOpcode::kSetTextureLod) {
+  if (op == FetchOpcode::kSetTextureLOD) {
     Line(Format("xe_lod = %s.%c;", src.c_str(), kComp[sswz & 3]));
     indent_--;
     Line("}");
@@ -788,8 +789,8 @@ void Translator::EmitTextureFetch(const TextureFetchInstruction& tf) {
     Line("}");
     return;
   }
-  uint32_t slot = tf.fetch_constant_index();
-  uint32_t dim = uint32_t(tf.dimension());
+  uint32_t slot = tf.GetFetchConstantIndex();
+  uint32_t dim = uint32_t(tf.GetDimension());
   std::string result;
   if (op == FetchOpcode::kGetTextureGradients) {
     if (is_ps_) {
@@ -804,8 +805,8 @@ void Translator::EmitTextureFetch(const TextureFetchInstruction& tf) {
     uint32_t b = BindTexture(slot, dim);
     Line("float3 xe_tc = " + coord + ";");
     // Unnormalized coordinates and texel offsets are in texels of the base level.
-    if (tf.unnormalized_coordinates()) Line(Format("xe_tc /= XTexDim[%u].xyz;", slot));
-    float ox = tf.offset_x(), oy = tf.offset_y(), oz = tf.offset_z();
+    if (tf.HasUnnormalizedCoordinates()) Line(Format("xe_tc /= XTexDim[%u].xyz;", slot));
+    float ox = tf.GetOffsetX(), oy = tf.GetOffsetY(), oz = tf.GetOffsetZ();
     if (ox != 0.0f || oy != 0.0f || (dim == 2 && oz != 0.0f)) {
       Line(Format("xe_tc += float3(%.6f, %.6f, %.6f) / XTexDim[%u].xyz;", ox, oy, dim == 2 ? oz : 0.0f, slot));
     }
@@ -818,25 +819,25 @@ void Translator::EmitTextureFetch(const TextureFetchInstruction& tf) {
       case 2: c = "xe_tc"; break;
       default: c = "xe_cube_dir(xe_tc)"; break;
     }
-    if (op == FetchOpcode::kGetTextureComputedLod) {
+    if (op == FetchOpcode::kGetTextureComputedLOD) {
       if (is_ps_ && dim != 3) result = Format("%s.CalculateLevelOfDetailUnclamped(%s, %s).xxxx", tex.c_str(), smp.c_str(), c.c_str());
       else result = "float4(0.0, 0.0, 0.0, 0.0)";
     } else if (op == FetchOpcode::kGetTextureWeights) {
       if (dim == 1) result = Format("float4(frac(xe_tc.xy * XTexDim[%u].xy - 0.5), 0.0, 0.0)", slot);
       else result = Format("float4(frac(xe_tc * XTexDim[%u].xyz - 0.5), 0.0)", slot);
     } else {
-      float bias = tf.lod_bias();
+      float bias = tf.GetLODBias();
       auto sample_from = [&](const std::string& t, const std::string& coords) {
         if (!is_ps_) {
           return Format("%s.SampleLevel(%s, %s, %s)", t.c_str(), smp.c_str(), coords.c_str(),
-                        tf.use_register_lod() ? "xe_lod" : Format("%.6f", bias).c_str());
+                        tf.IsRegisterLODUsed() ? "xe_lod" : Format("%.6f", bias).c_str());
         }
-        if (tf.use_register_lod() && !tf.use_computed_lod()) {
+        if (tf.IsRegisterLODUsed() && !tf.IsComputedLODUsed()) {
           return Format("%s.SampleLevel(%s, %s, xe_lod + %.6f)", t.c_str(), smp.c_str(), coords.c_str(), bias);
         }
-        if (tf.use_register_lod() || bias != 0.0f) {
+        if (tf.IsRegisterLODUsed() || bias != 0.0f) {
           return Format("%s.SampleBias(%s, %s, %s%.6f)", t.c_str(), smp.c_str(), coords.c_str(),
-                        tf.use_register_lod() ? "xe_lod + " : "", bias);
+                        tf.IsRegisterLODUsed() ? "xe_lod + " : "", bias);
         }
         return Format("%s.Sample(%s, %s)", t.c_str(), smp.c_str(), coords.c_str());
       };
@@ -852,8 +853,8 @@ void Translator::EmitTextureFetch(const TextureFetchInstruction& tf) {
     }
   }
   Line("float4 xe_t = " + result + ";");
-  std::string dst = Temp(tf.dest(), tf.is_dest_relative());
-  uint32_t dswz = tf.dest_swizzle();
+  std::string dst = Temp(tf.GetDest(), tf.IsDestRelative());
+  uint32_t dswz = tf.GetDestSwizzle();
   for (uint32_t c = 0; c < 4; c++) {
     uint32_t sel = (dswz >> (c * 3)) & 7;
     if (sel == 7) continue;
@@ -873,10 +874,10 @@ void Translator::EmitExec(uint32_t address, uint32_t count, uint32_t sequence) {
     if (sequence & 1) {
       FetchInstruction f;
       std::memcpy(&f, w, sizeof(f));
-      if (f.opcode() == FetchOpcode::kVertexFetch) {
-        if (!is_ps_) EmitVertexFetch(f.vertex_fetch(), address + i);
+      if (f.GetOpcode() == FetchOpcode::kVertexFetch) {
+        if (!is_ps_) EmitVertexFetch(f.GetVertexFetch(), address + i);
       } else {
-        EmitTextureFetch(f.texture_fetch());
+        EmitTextureFetch(f.GetTextureFetch());
       }
     } else {
       AluInstruction a;
@@ -897,11 +898,11 @@ void Translator::EmitCfInstruction(uint32_t index, const ControlFlowInstruction&
   auto bool_cond = [&](uint32_t b, bool cond) {
     return Format("(xe_bool(%u) == %s)", b, cond ? "true" : "false");
   };
-  switch (cf.opcode()) {
+  switch (cf.GetOpcode()) {
     case ControlFlowOpcode::kExec:
     case ControlFlowOpcode::kExecEnd: {
-      bool end = cf.opcode() == ControlFlowOpcode::kExecEnd;
-      EmitExec(cf.exec.address(), cf.exec.count(), cf.exec.sequence());
+      bool end = cf.GetOpcode() == ControlFlowOpcode::kExecEnd;
+      EmitExec(cf.exec.GetAddress(), cf.exec.GetCount(), cf.exec.GetSequence());
       if (end) finish();
       else next();
       break;
@@ -910,10 +911,10 @@ void Translator::EmitCfInstruction(uint32_t index, const ControlFlowInstruction&
     case ControlFlowOpcode::kCondExecEnd:
     case ControlFlowOpcode::kCondExecPredClean:
     case ControlFlowOpcode::kCondExecPredCleanEnd: {
-      bool end = DoesControlFlowOpcodeEndShader(cf.opcode());
-      Line("if " + bool_cond(cf.cond_exec.bool_address(), cf.cond_exec.condition()) + " {");
+      bool end = IsControlFlowOpcodeEnd(cf.GetOpcode());
+      Line("if " + bool_cond(cf.cond_exec.GetBoolAddress(), cf.cond_exec.GetCondition()) + " {");
       indent_++;
-      EmitExec(cf.cond_exec.address(), cf.cond_exec.count(), cf.cond_exec.sequence());
+      EmitExec(cf.cond_exec.GetAddress(), cf.cond_exec.GetCount(), cf.cond_exec.GetSequence());
       if (end) finish();
       indent_--;
       Line("}");
@@ -922,10 +923,10 @@ void Translator::EmitCfInstruction(uint32_t index, const ControlFlowInstruction&
     }
     case ControlFlowOpcode::kCondExecPred:
     case ControlFlowOpcode::kCondExecPredEnd: {
-      bool end = cf.opcode() == ControlFlowOpcode::kCondExecPredEnd;
-      Line(Format("if (p0 == %s) {", cf.cond_exec_pred.condition() ? "true" : "false"));
+      bool end = cf.GetOpcode() == ControlFlowOpcode::kCondExecPredEnd;
+      Line(Format("if (p0 == %s) {", cf.cond_exec_pred.GetCondition() ? "true" : "false"));
       indent_++;
-      EmitExec(cf.cond_exec_pred.address(), cf.cond_exec_pred.count(), cf.cond_exec_pred.sequence());
+      EmitExec(cf.cond_exec_pred.GetAddress(), cf.cond_exec_pred.GetCount(), cf.cond_exec_pred.GetSequence());
       if (end) finish();
       indent_--;
       Line("}");
@@ -933,34 +934,34 @@ void Translator::EmitCfInstruction(uint32_t index, const ControlFlowInstruction&
       break;
     }
     case ControlFlowOpcode::kLoopStart: {
-      uint32_t id = cf.loop_start.loop_id();
+      uint32_t id = cf.loop_start.GetLoopID();
       Line(Format("{ uint xe_lc = xe_loop(%u);", id));
       Line("  xe_ls_aL[xe_lsp & 3] = aL; xe_ls_cnt[xe_lsp & 3] = xe_lc & 0xFF; xe_lsp++;");
-      if (!cf.loop_start.is_repeat()) Line("  aL = (int)((xe_lc >> 8) & 0xFF);");
+      if (!cf.loop_start.IsRepeat()) Line("  aL = (int)((xe_lc >> 8) & 0xFF);");
       Line(Format("  if ((xe_lc & 0xFF) == 0) { xe_lsp--; aL = xe_ls_aL[xe_lsp & 3]; xe_npc = %uu; } else { xe_npc = %uu; } }",
-                  cf.loop_start.address(), index + 1));
+                  cf.loop_start.GetAddress(), index + 1));
       break;
     }
     case ControlFlowOpcode::kLoopEnd: {
-      uint32_t id = cf.loop_end.loop_id();
+      uint32_t id = cf.loop_end.GetLoopID();
       Line(Format("{ uint xe_lc = xe_loop(%u);", id));
       Line("  uint xe_li = (xe_lsp - 1) & 3;");
       Line("  xe_ls_cnt[xe_li] = xe_ls_cnt[xe_li] - 1;");
       Line("  aL += ((int)(xe_lc << 8)) >> 24;");
       std::string brk = "false";
-      if (cf.loop_end.is_predicated_break()) brk = Format("(p0 == %s)", cf.loop_end.condition() ? "true" : "false");
+      if (cf.loop_end.IsPredicatedBreak()) brk = Format("(p0 == %s)", cf.loop_end.GetCondition() ? "true" : "false");
       Line(Format("  if (xe_ls_cnt[xe_li] != 0 && !%s) { xe_npc = %uu; } else { xe_lsp--; aL = xe_ls_aL[xe_lsp & 3]; xe_npc = %uu; } }",
-                  brk.c_str(), cf.loop_end.address(), index + 1));
+                  brk.c_str(), cf.loop_end.GetAddress(), index + 1));
       break;
     }
     case ControlFlowOpcode::kCondCall: {
       std::string cond = "true";
-      if (!cf.cond_call.is_unconditional()) {
-        cond = cf.cond_call.is_predicated() ? Format("(p0 == %s)", cf.cond_call.condition() ? "true" : "false")
-                                            : bool_cond(cf.cond_call.bool_address(), cf.cond_call.condition());
+      if (!cf.cond_call.IsUnconditional()) {
+        cond = cf.cond_call.IsPredicated() ? Format("(p0 == %s)", cf.cond_call.GetCondition() ? "true" : "false")
+                                            : bool_cond(cf.cond_call.GetBoolAddress(), cf.cond_call.GetCondition());
       }
       Line(Format("if (%s) { xe_cs[xe_csp & 3] = %uu; xe_csp++; xe_npc = %uu; } else { xe_npc = %uu; }", cond.c_str(),
-                  index + 1, cf.cond_call.address(), index + 1));
+                  index + 1, cf.cond_call.GetAddress(), index + 1));
       break;
     }
     case ControlFlowOpcode::kReturn:
@@ -968,11 +969,11 @@ void Translator::EmitCfInstruction(uint32_t index, const ControlFlowInstruction&
       break;
     case ControlFlowOpcode::kCondJmp: {
       std::string cond = "true";
-      if (!cf.cond_jmp.is_unconditional()) {
-        cond = cf.cond_jmp.is_predicated() ? Format("(p0 == %s)", cf.cond_jmp.condition() ? "true" : "false")
-                                           : bool_cond(cf.cond_jmp.bool_address(), cf.cond_jmp.condition());
+      if (!cf.cond_jmp.IsUnconditional()) {
+        cond = cf.cond_jmp.IsPredicated() ? Format("(p0 == %s)", cf.cond_jmp.GetCondition() ? "true" : "false")
+                                           : bool_cond(cf.cond_jmp.GetBoolAddress(), cf.cond_jmp.GetCondition());
       }
-      Line(Format("if (%s) { xe_npc = %uu; } else { xe_npc = %uu; }", cond.c_str(), cf.cond_jmp.address(), index + 1));
+      Line(Format("if (%s) { xe_npc = %uu; } else { xe_npc = %uu; }", cond.c_str(), cf.cond_jmp.GetAddress(), index + 1));
       break;
     }
     case ControlFlowOpcode::kAlloc:
@@ -1251,7 +1252,7 @@ bool Translator::Run(std::string* error) {
   out_.uses_memexport = uses_memexport_;
   bool general = false;
   for (auto& cf : cf_) {
-    switch (cf.opcode()) {
+    switch (cf.GetOpcode()) {
       case ControlFlowOpcode::kLoopStart:
       case ControlFlowOpcode::kLoopEnd:
       case ControlFlowOpcode::kCondCall:
@@ -1284,7 +1285,7 @@ bool Translator::Run(std::string* error) {
   } else {
     indent_ = 1;
     for (uint32_t i = 0; i < cf_.size(); i++) {
-      if (cf_[i].opcode() == ControlFlowOpcode::kNop) continue;
+      if (cf_[i].GetOpcode() == ControlFlowOpcode::kNop) continue;
       Line("if (!xe_exit) {");
       indent_++;
       EmitCfInstruction(i, cf_[i], false);

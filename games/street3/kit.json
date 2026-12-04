@@ -41,5 +41,20 @@
     "version": "3.1.1",
     "url": "https://github.com/doitsujin/dxvk/releases/download/v3.1.1/dxvk-3.1.1.tar.gz",
     "sha256": "40565b4a724aadc4433fa4e010b4b23916d9b1f1baeee64e17186db94f54e608"
+  },
+  "ffmpeg_libs": {
+    "why": "SDK 0.12 builds FFmpeg into rexkernel and no longer ships it; the native XMA decoder links the static libavcodec/libavutil of the SDK 0.10.1 packages (same FFmpeg fork as ffmpeg.commit)",
+    "win": {
+      "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-win-amd64.zip",
+      "sha256": "26dbcd19e6976a7ad349917bffc58c1a0f21ad43d71a963d16b623c8e70d1f4d"
+    },
+    "linux": {
+      "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip",
+      "sha256": "4a6feb3da8d4dbb49fe21434a623de6d02961d9d0c9be5ccbaadb808aca2a11b"
+    },
+    "mac": {
+      "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-mac-amd64.zip",
+      "sha256": "966140fb56d4e59407b6c036724ad563f517d4e5236180b1b02c2b4fe6fc74f8"
+    }
   }
 }

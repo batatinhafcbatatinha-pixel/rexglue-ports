@@ -2,6 +2,8 @@
 #include <rex/app/title_app.h>
 #include <rex/driver_module.h>
 #include <rex/hid/input_system.h>
+#include <rex/platform/file.h>
+#include <filesystem>
 #include "pc_game_info.h"
 #include "native/gfx_system.h"
 #include "script_input.h"
@@ -43,6 +45,12 @@ class PortApp final : public rex::app::TitleApp {
     pcs::Configure(PcGameInfo());
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.driver", "native"));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "apu.driver", "none"));
+    // The game's files in a "game" folder beside the executable, as the launcher installs them;
+    // --game_data_root (a later layer) still wins.
+    std::error_code ec;
+    const auto installed = rex::platform::GetExecutableFolder() / "game";
+    if (std::filesystem::is_regular_file(installed / "default.xex", ec))
+      REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "title.game_root", installed.string()));
     if (const char* path = std::getenv("FS3_INPUT"); path && *path)
       REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "hid.drivers", "sdl3,script"));
     return rex::Ok();

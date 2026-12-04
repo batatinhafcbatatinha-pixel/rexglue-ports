@@ -114,6 +114,26 @@ def prepare_ffmpeg_headers(local):
     return target
 
 
+def prepare_ffmpeg_libs(local):
+    """Static libavcodec/libavutil for the native XMA decoder (kit.json "ffmpeg_libs": from the SDK 0.10.1 package;
+    SDK 0.12 keeps its FFmpeg inside rexkernel). Returns the folder that holds them."""
+    pin = KIT['ffmpeg_libs']['mac' if MACOS else 'linux' if os.name != 'nt' else 'win']
+    target = local / 'ffmpeg-libs'
+    names = ('libavcodec.lib', 'libavutil.lib') if os.name == 'nt' else ('libavcodec.a', 'libavutil.a')
+    if all((target / n).is_file() for n in names):
+        return target
+    archive = download(pin['url'], local / 'downloads' / Path(pin['url']).name, pin['sha256'])
+    target.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(archive) as bundle:
+        for member in bundle.namelist():
+            if Path(member).name in names and '/lib/' in member:
+                (target / Path(member).name).write_bytes(bundle.read(member))
+    missing = [n for n in names if not (target / n).is_file()]
+    if missing:
+        raise ValueError(f'{archive.name} has no {missing}')
+    return target
+
+
 def prepare_dxvk(local):
     """DXVK (zlib license): the settings menu's Vulkan option loads its d3d11.dll/dxgi.dll from the vulkan folder."""
     target = local / 'dxvk'
@@ -260,6 +280,7 @@ def main():
     run([cmake, '-S', project, '-B', build, '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
          '-DCMAKE_C_COMPILER=' + clang, '-DCMAKE_CXX_COMPILER=' + clangxx,
          '-DCMAKE_PREFIX_PATH=' + sdk.as_posix(),
+         '-DFFMPEG_LIB_DIR=' + prepare_ffmpeg_libs(local).as_posix(),
          '-DPORTS_SHARED=' + (ROOT.parents[1] / 'shared').as_posix(),  # project/ is built from a copy
          *(['-DDXVK_DIR=' + prepare_dxvk(local).as_posix()] if DXVK and os.name == 'nt' else []),
          *(['-DDXMT_DIR=' + args.dxmt_dir.resolve().as_posix(), '-DCMAKE_OSX_ARCHITECTURES=x86_64'] if MACOS else []),
