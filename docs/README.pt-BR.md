@@ -11,6 +11,8 @@ disco, nem executável, nem dados do jogo, nem código gerado.**
 O que os ports acrescentam ao código recompilado é nativo: um renderizador Direct3D 11 (também em Vulkan via DXVK,
 DXVK native no Linux e DXMT no macOS), áudio XMA decodificado no host, o menu de configurações de PC dentro do jogo (F1)
 e entrada moderna de teclado, mouse e controle. Esses ports não usam a emulação de GPU do SDK.
+`python tools/settings_check.py games/<jogo>` confere se as configurações do launcher chegam a um port compilado:
+grava cada chave no ini do jogo, roda por alguns segundos e lê as linhas `[pc] settings` e `[pc] fps` do log.
 
 O caminho genérico, `tools/x360port`, usa **ReXGlue SDK v0.12.0** e sua emulação de GPU Xenos.
 Os pacotes incluem Vulkan e, no Windows, D3D12; `gpu.driver` seleciona o renderizador.

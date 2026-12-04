@@ -2424,6 +2424,12 @@ void Attach() {
   g_window = runtime->display_window();
   g_hwnd = static_cast<HWND>(native_host::WindowHandle(g_window));
   g_fps_log = EnvInt("PCS_FPS_LOG", 0) != 0;
+  // What the launcher's ini (and the test variables over it) left in force, once, for tools/settings_check.py.
+  REXLOG_INFO("[pc] settings: display {}, monitor {}, {} Hz, vsync {}, fps {}, resolution {}, aspect {}, fxaa {}, "
+              "msaa {}, aniso {}, api {}, gpu {}, upscale {}, language {}, volume {}, from {}",
+              g_opt.display, g_opt.monitor, g_opt.refresh, g_opt.vsync ? 1 : 0, g_opt.fps, g_opt.scale, g_opt.aspect,
+              g_opt.aa ? 1 : 0, g_opt.msaa, g_opt.aniso, g_opt.api, g_opt.adapter, g_opt.upscale ? 1 : 0,
+              g_opt.language, g_opt.volume, g_use_ini ? "ini" : "defaults");
   MonitorsRefresh();
   RatesRefresh();
   CallInUi([] {
