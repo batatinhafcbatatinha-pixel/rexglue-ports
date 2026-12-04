@@ -8,8 +8,7 @@ and its runtime, Xenos GPU emulation included (the ports in games/ replace that 
 keeps it). A port folder holds game_files/ (the disc, copied and checked by the launcher). Generated files go to
 <port>/project (the ReXGlue project) and <port>/build. Steps (each skips itself when done; --force redoes it):
   sdk        the pinned ReXGlue SDK (tools/x360port/sdk.json), once for the repository (.local/sdk)
-  sdkvk      Windows, optional (long): the same SDK built from source with its Vulkan renderer too
-             (.local/sdk/<folder>-vulkan); games built afterwards can run on Vulkan (pc-settings.ini api = vulkan)
+  sdkvk      compatibility alias for sdk: v0.12 packages include Vulkan (pc-settings.ini api = vulkan)
   msvcsdk    Windows: the MSVC C/C++ runtime and the Windows SDK the SDK's libraries were built against, fetched
              with xwin (pinned, SHA-256 checked) into .local/xwin, so LLVM (clang + lld) builds without Visual Studio
   learn      functions a run called that the analysis did not find (the runtime's "[FATAL] Call to invalid or
@@ -18,6 +17,7 @@ keeps it). A port folder holds game_files/ (the disc, copied and checked by the 
   codegen    rexglue codegen: the game's PowerPC code as C++
   prepare    sdk msvcsdk init learn codegen
   compile    compile and link build/game.exe
+  scan       explicitly run the image-dump hook and rebuild with discovered entry points
   play       run the game
 """
 import argparse
@@ -104,91 +104,18 @@ def need(name):
 
 
 def sdk_prefix():
-    return LOCAL / 'sdk' / SDK['folder']
-
-
-def vulkan_sdk_prefix():
-    """The SDK built from source with Vulkan (sdkvk), or None when it has not been built."""
-    prefix = LOCAL / 'sdk' / (SDK['folder'] + '-vulkan')
-    return prefix if (prefix / 'vulkan-sdk.txt').is_file() else None
+    # Keep generic SDK upgrades isolated from installs used by the per-game kits.
+    return LOCAL / 'sdk' / PIN['sdk_source']['commit'] / SDK['folder']
 
 
 def build_prefix():
-    """The SDK a game links against: the one with Vulkan when it is there (it also has Direct3D 12)."""
-    return vulkan_sdk_prefix() or sdk_prefix()
+    return sdk_prefix()
 
 
 def step_sdkvk(port, args):
-    """The pinned SDK built from source with -DREXGLUE_USE_VULKAN=ON (the Windows release ships Direct3D 12 only),
-    with the port patches and a gpu_backend option, installed next to the downloaded one."""
-    if os.name != 'nt':
-        raise SystemExit('sdkvk is for Windows (the Linux and macOS SDKs already have Vulkan)')
-    source = PIN['sdk_source']
-    prefix = LOCAL / 'sdk' / (SDK['folder'] + '-vulkan')
-    if (prefix / 'vulkan-sdk.txt').is_file() and not args.force:
-        log('- ReXGlue SDK with Vulkan: ' + str(prefix))
-        return
-    need('git'), need('cmake'), need('ninja')
-    clang, clangxx = need('clang' + EXE), need('clang++' + EXE)
-    step_msvcsdk(port, args)
-    os.environ.update(xwin_env())
-    tree = LOCAL / 'sdk-src' / 'sdk'
-    if not (tree / '.git').is_dir():
-        tree.mkdir(parents=True, exist_ok=True)
-        run(['git', 'init', '-q', tree])
-        run(['git', '-C', tree, 'remote', 'add', 'origin', source['repo']])
-    run(['git', '-C', tree, 'fetch', '-q', '--depth', '1', 'origin', source['commit']])
-    run(['git', '-C', tree, 'checkout', '-q', '-f', source['commit']])
-    run(['git', '-C', tree, 'submodule', 'update', '-q', '--init', '--recursive', '--depth', '1', '--jobs', '4'])
-    # Git without symlink rights writes a symlink as a text file holding its target: put the target there.
-    links = subprocess.run(['git', '-C', str(tree), 'submodule', 'foreach', '--recursive', '--quiet',
-                            'git ls-files -s | grep "^120000" | cut -f2 | sed "s|^|$displaypath/|" || true'],
-                           capture_output=True, text=True).stdout.split()
-    for rel in links:
-        f = tree / rel
-        if f.is_file() and f.stat().st_size < 512:
-            target = (f.parent / f.read_text(encoding='utf-8', errors='replace').strip()).resolve()
-            if target.is_file():
-                shutil.copyfile(target, f)
-            elif target.is_dir():
-                f.unlink()
-                shutil.copytree(target, f)
-    for patch in SDK.get('patches', []) + source.get('patches', []):
-        f = tree / patch['file']
-        text = f.read_text(encoding='utf-8')
-        if patch['new'] not in text:
-            if patch['old'] not in text:
-                raise SystemExit(f'Unexpected SDK source: cannot apply {patch["name"]} to {f}')
-            f.write_text(text.replace(patch['old'], patch['new'], 1), encoding='utf-8')
-    build = LOCAL / 'sdk-src' / 'build'
-    run(['cmake', '-S', tree, '-B', build, '-G', 'Ninja Multi-Config', '-DCMAKE_C_COMPILER=' + clang,
-         '-DCMAKE_CXX_COMPILER=' + clangxx, '-DCMAKE_C_FLAGS=-march=x86-64-v2', '-DCMAKE_CXX_FLAGS=-march=x86-64-v2',
-         '-DCMAKE_CXX_STANDARD=23', '-DCMAKE_CONFIGURATION_TYPES=RelWithDebInfo',
-         '-DCMAKE_TRY_COMPILE_CONFIGURATION=Release', '-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL',
-         '-DREXGLUE_USE_VULKAN=ON', '-DREXGLUE_USE_D3D12=ON'])
-    run(['cmake', '--build', build, '--config', 'RelWithDebInfo', *parallel_args(args.jobs)])
-    run(['cmake', '--install', build, '--config', 'RelWithDebInfo', '--prefix', prefix])
-    # The codegen tool ships in Release only and does not depend on the renderer: the downloaded SDK's (same commit).
+    """Compatibility command: v0.12 packages already include the Vulkan renderer."""
     step_sdk(port, args)
-    for name in ('rexglue' + EXE, 'rexruntime.dll', 'TracyClient.dll'):   # the tool and the Release DLLs it loads
-        if (sdk_prefix() / 'bin' / name).is_file():
-            shutil.copy2(sdk_prefix() / 'bin' / name, prefix / 'bin' / name)
-    (prefix / 'lib/cmake/rexglue/rexglueTargets-release.cmake').write_text(
-        '# x360port sdkvk: the codegen tool, copied from the downloaded SDK (the same commit)\n'
-        'set_property(TARGET rex::rexglue APPEND PROPERTY IMPORTED_CONFIGURATIONS RELEASE)\n'
-        'set_target_properties(rex::rexglue PROPERTIES IMPORTED_LOCATION_RELEASE "${_IMPORT_PREFIX}/bin/rexglue.exe")\n'
-        'list(APPEND _cmake_import_check_targets rex::rexglue)\n'
-        'list(APPEND _cmake_import_check_files_for_rex::rexglue "${_IMPORT_PREFIX}/bin/rexglue.exe")\n',
-        encoding='utf-8')
-    # The SDK's install registers its prefix in the CMake user package registry; take that entry out again, so
-    # other projects keep finding what they found before.
-    import hashlib as _hashlib
-    key = _hashlib.md5(prefix.as_posix().lower().encode()).hexdigest()   # as CMake spells the prefix
-    subprocess.run(['reg', 'delete', r'HKCU\Software\Kitware\CMake\Packages\rexglue', '/v', key, '/f'],
-                   capture_output=True)
-    (prefix / 'vulkan-sdk.txt').write_text(f'{source["repo"]} {source["commit"]} Vulkan + Direct3D 12\n',
-                                           encoding='utf-8')
-    log('- ReXGlue SDK with Vulkan: ' + str(prefix))
+    log('- Vulkan is included in SDK v0.12.0; select it with --gpu.driver=vulkan')
 
 
 def step_sdk(port, args):
@@ -208,22 +135,13 @@ def step_sdk(port, args):
             archive.unlink()
             raise SystemExit('ReXGlue SDK download damaged or changed (SHA-256 mismatch); run Setup again')
         with zipfile.ZipFile(archive) as z:
-            z.extractall(LOCAL / 'sdk')
+            z.extractall(prefix.parent)
     if not (prefix / 'lib/cmake/rexglue').is_dir():
         raise SystemExit(f'{prefix} is not a ReXGlue SDK install (lib/cmake/rexglue missing)')
     if os.name != 'nt':
         tool = prefix / 'bin/rexglue'
         if tool.is_file():
             tool.chmod(tool.stat().st_mode | 0o111)
-    # The same header patches as the ports (keep host floating-point exceptions masked when the guest writes FPSCR).
-    for patch in SDK.get('patches', []):
-        header = prefix / patch['file']
-        text = header.read_text(encoding='utf-8')
-        if patch['new'] not in text:
-            if patch['old'] not in text:
-                raise SystemExit(f'Unexpected SDK version: cannot apply {patch["name"]} to {header}')
-            header.write_text(text.replace(patch['old'], patch['new'], 1), encoding='utf-8')
-            log('Applied SDK patch ' + patch['name'])
     log('- ReXGlue SDK: ' + str(prefix))
 
 
@@ -276,6 +194,7 @@ def rexglue():
 
 def step_init(port, args):
     if port.manifest.is_file() and not args.force:
+        generic_project(port)
         log('- ReXGlue project: already created')
         return
     xex = port.files / 'default.xex'
@@ -350,47 +269,56 @@ def generic_project(port):
     """What rexglue init leaves out for a playable generic port: the SDK's Xenos GPU emulation (staged next to the
     executable and selected unless the command line chooses another) and x360port_host.cpp (low guest memory reads).
     Idempotent: run after init and before every compile."""
+    # init canonicalizes junctions. Keep the manifest pointing through the port's disc folder.
+    manifest = port.manifest.read_text(encoding='utf-8')
+    try:
+        resolved_disc = Path(os.path.relpath(port.files.resolve(), port.project)).as_posix()
+    except ValueError:  # A junction can point to a disc folder on another drive.
+        resolved_disc = port.files.resolve().as_posix()
+    local_disc = Path(os.path.relpath(port.files, port.project)).as_posix()
+    if resolved_disc != local_disc:
+        manifest = manifest.replace('"' + resolved_disc + '/', '"' + local_disc + '/')
+        manifest = manifest.replace('"' + resolved_disc + '"', '"' + local_disc + '"')
+        port.manifest.write_text(manifest, encoding='utf-8')
     src = port.project / 'src'
     shutil.copyfile(HERE / 'x360port_host.cpp', src / 'x360port_host.cpp')
-    # The build runs codegen again (generated/rexglue.cmake, written by init): with the same jump-table limit as
-    # run_codegen, or it regenerates the cut tables.
-    boiler = port.project / 'generated/rexglue.cmake'
-    if boiler.is_file():
-        text = boiler.read_text(encoding='utf-8')
-        plain = 'COMMAND $<TARGET_FILE:rex::rexglue> codegen '
-        if plain in text:
-            boiler.write_text(text.replace(plain, 'COMMAND $<TARGET_FILE:rex::rexglue> --max_jump_table_entries=4096 codegen '),
-                              encoding='utf-8')
+    # Keep the SDK's depfile/stamp logic, adding the same analysis limit as run_codegen.
+    boiler = build_prefix() / 'lib/cmake/rexglue/rexglue_codegen.cmake'
+    codegen = boiler.read_text(encoding='utf-8')
+    command = 'COMMAND ${ARG_TOOL} codegen '
+    if command not in codegen:
+        raise SystemExit('unexpected SDK codegen CMake layout: ' + str(boiler))
+    (port.project / 'x360port_codegen.cmake').write_text(
+        codegen.replace(command, command + '--max_jump_table_entries=4096 ', 1), encoding='utf-8')
     cm = port.project / 'CMakeLists.txt'
     text = cm.read_text(encoding='utf-8')
+    include = 'include(x360port_codegen.cmake)\n'
+    if include not in text:
+        text = text.replace(f'rexglue_project({NAME} ', include + f'rexglue_project({NAME} ', 1)
     if 'src/x360port_host.cpp' not in text:
-        text = text.replace('    src/main.cpp\n', '    src/main.cpp\n    src/x360port_host.cpp\n', 1)
-    text = text.replace(f'rexglue_setup_target({NAME})\n', f'rexglue_setup_target({NAME} GPU_PLUGINS xenos)\n')
+        text += f'\ntarget_sources({NAME} PRIVATE src/x360port_host.cpp)\n'
     cm.write_text(text, encoding='utf-8')
-    app = src / f'{NAME}_app.h'
+    app = src / 'main.cpp'
     text = app.read_text(encoding='utf-8')
     block = (
         '  // x360port begin' + '\n'
-        '  // The SDK Xenos GPU emulation unless --gpu_plugin names another.' + '\n'
-        '  void OnPreSetup(rex::RuntimeConfig& config) override {' + '\n'
-        '    if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";' + '\n'
-        '  }' + '\n'
-        '  // x360port scan: X360PORT_DUMP_IMAGE=<file> writes the loaded image and exits.' + '\n'
-        '  // Otherwise the fallback emulator for untranslated code (x360port_host.cpp) gets the image layout.' + '\n'
-        '  void OnPostLoadXexImage() override {' + '\n'
-        '    x360port_fallback_init(runtime()->virtual_membase(), PPCImageConfig.image_base,' + '\n'
-        '                           PPCImageConfig.image_size, PPCImageConfig.code_base, PPCImageConfig.code_size);' + '\n'
+        '  // TitleApp selects Xenos; gpu.driver chooses the upstream renderer.\n'
+        '  // Dump after loading and before the guest starts, or enable the fallback.\n'
+        '  rex::Result<void> OnTitleLaunch(rex::kernel::TitleRuntime& title) override {\n'
+        '    auto* membase = title.GetMembase().GetBase();\n'
+        '    x360port_fallback_init(title, kPPCImageConfig.code_base, kPPCImageConfig.code_size);\n'
         '    if (const char* path = std::getenv("X360PORT_DUMP_IMAGE")) {' + '\n'
         '      if (FILE* f = std::fopen(path, "wb")) {' + '\n'
-        '        const uint32_t head[4] = {PPCImageConfig.image_base, PPCImageConfig.image_size,' + '\n'
-        '                                  PPCImageConfig.code_base, PPCImageConfig.code_size};' + '\n'
+        '        const uint32_t head[4] = {kPPCImageConfig.image_base, kPPCImageConfig.image_size,' + '\n'
+        '                                  kPPCImageConfig.code_base, kPPCImageConfig.code_size};' + '\n'
         '        std::fwrite(head, sizeof head, 1, f);' + '\n'
-        '        std::fwrite(runtime()->virtual_membase() + PPCImageConfig.image_base, 1,' + '\n'
-        '                    PPCImageConfig.image_size, f);' + '\n'
+        '        std::fwrite(membase + kPPCImageConfig.image_base, 1,' + '\n'
+        '                    kPPCImageConfig.image_size, f);' + '\n'
         '        std::fclose(f);' + '\n'
         '      }' + '\n'
         '      std::exit(0);' + '\n'
         '    }' + '\n'
+        '    return rex::Ok();\n'
         '  }' + '\n'
         '  // x360port end' + '\n'
     )
@@ -400,21 +328,12 @@ def generic_project(port):
         j = text.index(end) + len(end)
         text = text[:i] + block + text[j:]
     else:
-        old_patch = ('  // x360port: the SDK Xenos GPU emulation unless --gpu_plugin names another.\n'
-                     '  void OnPreSetup(rex::RuntimeConfig& config) override {\n'
-                     '    if (config.gpu_plugin.empty()) config.gpu_plugin = "xenos";\n'
-                     '  }\n')
-        hook = '  // void OnPreSetup(rex::RuntimeConfig& config) override {}\n'
-        if old_patch in text:
-            text = text.replace(old_patch, block, 1)
-        elif hook in text:
-            text = text.replace(hook, block, 1)
-        else:
-            raise SystemExit('unexpected rexglue init app header: ' + str(app))
-        text = text.replace('  // void OnPostLoadXexImage() override {}\n', '', 1)
+        if '};' not in text or 'rex::app::TitleApp' not in text:
+            raise SystemExit('unexpected rexglue init app: ' + str(app))
+        text = text.replace('};', block + '};', 1)
     if '#include <cstdio>' not in text:
-        text = text.replace('#include <rex/rex_app.h>\n', '#include <rex/rex_app.h>\n#include <cstdio>\n#include <cstdlib>\n', 1)
-    decl = ('void x360port_fallback_init(uint8_t* membase, uint32_t image_base, uint32_t image_size,'
+        text = text.replace('#include <rex/app/title_app.h>\n', '#include <rex/app/title_app.h>\n#include <cstdio>\n#include <cstdlib>\n', 1)
+    decl = ('void x360port_fallback_init(rex::kernel::TitleRuntime& title,'
             ' uint32_t code_base, uint32_t code_size);  // x360port_host.cpp\n')
     if decl not in text:
         text = text.replace('#include <cstdlib>\n', '#include <cstdlib>\n' + decl, 1)
@@ -438,7 +357,7 @@ def generic_project(port):
                  f'add_custom_command(TARGET {NAME} POST_BUILD COMMAND ${{CMAKE_COMMAND}} -E copy_if_different\n'
                  f'  "{(uc / "lib/unicorn.dll").as_posix()}" "$<TARGET_FILE_DIR:{NAME}>")\n')
     cm.write_text(text, encoding='utf-8')
-    if 'src/x360port_host.cpp' not in cm.read_text(encoding='utf-8') or 'GPU_PLUGINS xenos' not in cm.read_text(encoding='utf-8'):
+    if 'src/x360port_host.cpp' not in cm.read_text(encoding='utf-8'):
         raise SystemExit('unexpected rexglue init project layout: ' + str(cm))
 
 
@@ -459,7 +378,8 @@ def step_learn(port, args):
 
 
 def step_codegen(port, args):
-    if port.stamp.is_file() and not args.force:
+    stamp = json.loads(port.stamp.read_text(encoding='utf-8')) if port.stamp.is_file() else {}
+    if stamp.get('sdk') == PIN['sdk_source']['commit'] and not args.force:
         # Code translated before this check existed can still hold functions cut short: they do not compile.
         ends = function_ends_to_extend(port)
         if not ends:
@@ -479,16 +399,17 @@ def step_codegen(port, args):
         run_codegen(port)
     port.build.mkdir(parents=True, exist_ok=True)
     xex = port.files / 'default.xex'
-    port.stamp.write_text(json.dumps({'default.xex': hashlib.sha256(xex.read_bytes()).hexdigest()}) + '\n', encoding='utf-8')
+    port.stamp.write_text(json.dumps({'default.xex': hashlib.sha256(xex.read_bytes()).hexdigest(),
+                                     'sdk': PIN['sdk_source']['commit']}) + '\n', encoding='utf-8')
 
 
 def run_codegen(port):
     # Branch targets outside every function stop the analysis ("UnresolvedCall"): they are declared as functions
     # and the translation runs again, until it passes or stops finding new ones.
     for attempt in range(8):
-        # Jump tables longer than the analysis' default 512 entries (Skate 3 switches 643 ways): a cut table traps
+        # Jump tables longer than the analysis' default 512 entries: a cut table traps
         # at run time on the first index past the cut; the title's own bound check keeps a longer read harmless.
-        cmd = [str(rexglue()), '--max_jump_table_entries=4096', 'codegen', str(port.manifest)]
+        cmd = [str(rexglue()), 'codegen', str(port.manifest), '--max_jump_table_entries=4096']
         log('$ ' + ' '.join(cmd))
         proc = subprocess.Popen(cmd, cwd=port.project, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, encoding='utf-8', errors='replace')
@@ -517,17 +438,6 @@ def step_compile(port, args):
         clang = shutil.which('clang-20') or clang
         clangxx = shutil.which('clang++-20') or clangxx
     need('cmake'), need('ninja')
-    # pc-settings.ini api = vulkan: the runtime's own Vulkan renderer needs the SDK built with it (once, long).
-    if os.name == 'nt' and vulkan_sdk_prefix() is None:
-        import configparser
-        cfg = configparser.ConfigParser(inline_comment_prefixes=(';', '#'))
-        try:
-            cfg.read(port.dir / 'pc-settings.ini', encoding='utf-8')
-        except configparser.Error:
-            pass
-        if cfg.get('video', 'api', fallback='native').strip().lower() == 'vulkan':
-            log('Vulkan chosen: building the SDK with its Vulkan renderer (once; this takes a while)')
-            step_sdkvk(port, args)
     generic_project(port)
     extra = []
     if os.name == 'nt' and not msvc_env_present():
@@ -541,14 +451,13 @@ def step_compile(port, args):
          '-DCMAKE_PREFIX_PATH=' + build_prefix().as_posix(),
          '-Drexglue_DIR=' + (build_prefix() / 'lib/cmake/rexglue').as_posix(),
          '-DCMAKE_RUNTIME_OUTPUT_DIRECTORY=' + port.build.as_posix()])
-    # Which SDK this build links (play passes the Vulkan choice only to a runtime that has it).
+    # Record which pinned SDK this build links for diagnostics.
     (port.build / 'sdk-prefix.txt').write_text(str(build_prefix()) + '\n', encoding='utf-8')
     run(['cmake', '--build', port.build, *parallel_args(args.jobs), '--target', NAME])
-    step_scan(port, args)
 
 
 def step_scan(port, args):
-    """Once per port, after the first build: the entry points scan.py finds in the loaded image are declared, and the
+    """Explicitly requested after the first build: the entry points scan.py finds in the loaded image are declared, and the
     game is translated and built again with them (one pass instead of one run per missing function)."""
     done = port.build / 'scan-done.json'
     if done.is_file() and not args.force:
@@ -558,7 +467,7 @@ def step_scan(port, args):
     image = port.build / 'image.bin'
     image.unlink(missing_ok=True)
     log('Reading the loaded image for code the analysis missed (function tables, built addresses)')
-    subprocess.run([str(port.exe), '--game_data_root=' + str(port.files)], cwd=port.exe.parent,
+    subprocess.run([str(port.exe), '--title.game_root=' + str(port.files)], cwd=port.exe.parent,
                    env={**os.environ, 'X360PORT_DUMP_IMAGE': str(image)}, timeout=600)
     if not image.is_file():
         log('- scan: the game did not write its image; skipped')
@@ -686,7 +595,7 @@ letterbox = 1
 anisotropic = -1
 ; GPU: -1 = any, 0, 1, 2... = that DXGI adapter (the launcher lists them by name)
 gpu = -1
-; native = Direct3D 12; vulkan = Direct3D 12 on Vulkan (vkd3d-proton + DXVK, when the graphics card supports Vulkan)
+; native = platform default (Direct3D 12 on Windows); vulkan = the SDK Vulkan renderer
 api = native
 '''
 
@@ -710,17 +619,17 @@ def video_options(port):
         except ValueError:
             return default
 
-    out = [f'--resolution_scale={number("resolution_scale", 1, 1, 3)}']
+    out = [f'--gpu.resolution_scale_{axis}={number("resolution_scale", 1, 1, 3)}' for axis in ('x', 'y')]
     effect = str(v.get('post_effect', 'none')).strip().lower()
-    out.append('--swap_post_effect=' + (effect if effect in ('none', 'fxaa', 'fxaa_extreme') else 'none'))
-    out.append('--vsync' if number('vsync', 1, 0, 1) else '--no-vsync')
-    out.append('--present_letterbox' if number('letterbox', 1, 0, 1) else '--no-present_letterbox')
+    out.append('--gpu.xenos.swap_post_effect=' + (effect if effect in ('none', 'fxaa', 'fxaa_extreme') else 'none'))
+    out.append('--gpu.vsync=true' if number('vsync', 1, 0, 1) else '--gpu.vsync=false')
+    out.append('--gpu.xenos.present_letterbox=true' if number('letterbox', 1, 0, 1) else '--gpu.xenos.present_letterbox=false')
     aniso = number('anisotropic', -1, -1, 5)
     if aniso >= 0:
-        out.append(f'--anisotropic_override={aniso}')
+        out.append(f'--gpu.anisotropic_override={aniso}')
     gpu = number('gpu', -1, -1, 64)
     if gpu >= 0:
-        out.append(f'--d3d12_adapter={gpu}')
+        out.append(f'--gpu.d3d12.adapter={gpu}')
     return out
 
 
@@ -739,7 +648,7 @@ def input_options(port):
     except configparser.Error:
         return []
     section = cfg['input'] if cfg.has_section('input') else {}
-    out = ['--vibration' if str(section.get('vibration', '1')).strip() != '0' else '--no-vibration']
+    out = ['--hid.vibration=true' if str(section.get('vibration', '1')).strip() != '0' else '--hid.vibration=false']
     def percent(key, low, high):
         try:
             return min(max(int(str(section.get(key, '')).strip()), low), high)
@@ -748,17 +657,17 @@ def input_options(port):
     # Only what the player set: the runtime keeps its own defaults otherwise.
     dead = percent('stick_deadzone', 0, 50)
     if dead is not None:   # the runtime's dead zones are a fraction of the stick's range
-        out += [f'--left_stick_deadzone_percentage={dead / 100:.2f}', f'--right_stick_deadzone_percentage={dead / 100:.2f}']
+        out += [f'--hid.left_stick_deadzone={dead / 100:.2f}', f'--hid.right_stick_deadzone={dead / 100:.2f}']
     mouse = percent('mouse_sensitivity', 10, 500)
     if mouse is not None:  # mouse look (keyboard and mouse mode): its multiplier, 100% = 1
-        out.append(f'--mnk_sensitivity={mouse / 100:.2f}')
+        out.append(f'--hid.mnk_sensitivity={mouse / 100:.2f}')
     mappings = [v.strip() for k, v in section.items() if k.lower().startswith('mapping.') and v.strip()]
     database = port.exe.parent / 'gamecontrollerdb.txt'
     if mappings or database.is_file():
         merged = port.build / 'controllers.txt'
         base = database.read_text(encoding='utf-8', errors='replace') if database.is_file() else ''
         merged.write_text(base + '\n# input.ini remaps\n' + '\n'.join(mappings) + '\n', encoding='utf-8')
-        out.append(f'--hid_mappings_file={merged}')
+        out.append(f'--hid.sdl.mappings_file={merged}')
     return out
 
 
@@ -767,34 +676,26 @@ def step_play(port, args):
         raise SystemExit('The game is not built yet: install it from the launcher.')
     # Xbox Live Arcade games check their license and run as a trial without one (the runtime's default, 0): the
     # player's own package is the full game.
-    licensed = [] if any(a.startswith('--license_mask') for a in args.extra) else ['--license_mask=1']
+    licensed = [] if any(a.startswith('--kernel.license_mask') for a in args.extra) else ['--kernel.license_mask=1']
     given = {a.split('=', 1)[0].lstrip('-').removeprefix('no-') for a in args.extra if a.startswith('--')}
     video = [a for a in video_options(port) + input_options(port)
              if a.split('=', 1)[0].lstrip('-').removeprefix('no-') not in given]
-    # [video] api = vulkan: Direct3D 12 on Vulkan through vkd3d-proton and DXVK (vulkan_layer.py).
     import configparser
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import vulkan_layer
     cfg = configparser.ConfigParser(inline_comment_prefixes=(';', '#'))
     try:
         cfg.read(port.dir / 'pc-settings.ini', encoding='utf-8')
     except configparser.Error:
         pass
     want_vulkan = cfg.get('video', 'api', fallback='native').strip().lower() == 'vulkan'
-    linked = port.build / 'sdk-prefix.txt'
-    native_vulkan = linked.is_file() and Path(linked.read_text(encoding='utf-8').strip()).name.endswith('-vulkan')
-    if native_vulkan and not any(a.startswith('--gpu_backend') for a in args.extra):
-        # The runtime has its own Vulkan renderer (sdkvk): no translation layer.
-        video.append('--gpu_backend=' + ('vulkan' if want_vulkan else 'd3d12'))
-    if os.name == 'nt':
-        vulkan_layer.stage(port.exe.parent, 'd3d12', want_vulkan and not native_vulkan, REPO / '.local/downloads/vulkan')
-    r = subprocess.run([str(port.exe), '--game_data_root=' + str(port.files)] + licensed + video + args.extra,
+    if not any(a.startswith('--gpu.driver') for a in args.extra):
+        video.append('--gpu.driver=' + ('vulkan' if want_vulkan else 'any'))
+    r = subprocess.run([str(port.exe), '--title.game_root=' + str(port.files)] + licensed + video + args.extra,
                        cwd=port.exe.parent)
     sys.exit(r.returncode)
 
 
 STEPS = {'sdk': step_sdk, 'sdkvk': step_sdkvk, 'msvcsdk': step_msvcsdk, 'init': step_init, 'learn': step_learn, 'codegen': step_codegen, 'prepare': step_prepare,
-         'compile': step_compile, 'play': step_play,
+         'compile': step_compile, 'scan': step_scan, 'play': step_play,
          'all': lambda p, a: (step_prepare(p, a), step_compile(p, a))}
 
 

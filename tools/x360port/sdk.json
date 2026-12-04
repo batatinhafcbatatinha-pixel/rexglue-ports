@@ -1,45 +1,23 @@
 {
   "sdk": {
-    "version": "0.10.1 (release v0.10.1, commit bd833a2)",
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-win-amd64.zip",
-    "sha256": "26dbcd19e6976a7ad349917bffc58c1a0f21ad43d71a963d16b623c8e70d1f4d",
-    "folder": "win-amd64",
-    "patches": [
-      {
-        "name": "rexglue-fpscr-mask",
-        "file": "include/rex/ppc/context.h",
-        "old": "  inline void setcsr(uint32_t csr) noexcept { Platform::setcsr(csr); }\n",
-        "new": "  // Port patch: never let a stale/zero cached csr unmask host FP exceptions\n  // (guest threads whose csr was never seeded hit STATUS_FLOAT_INEXACT_RESULT).\n  inline void setcsr(uint32_t value) noexcept {\n    Platform::InitHostExceptions(value);\n    csr = value;\n    Platform::setcsr(value);\n  }\n"
-      }
-    ]
+    "version": "0.12.0 (release v0.12.0, commit 80d48f4)",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.12.0/rexglue-sdk-0.12.0-win-amd64.zip",
+    "sha256": "5883139e3309ae0591e180cd3c1a1b54496ead24322994669afda795da02a87d",
+    "folder": "win-amd64"
   },
   "sdk_linux": {
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-linux-amd64.zip",
-    "sha256": "4a6feb3da8d4dbb49fe21434a623de6d02961d9d0c9be5ccbaadb808aca2a11b",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.12.0/rexglue-sdk-0.12.0-linux-amd64.zip",
+    "sha256": "684ccdb0d2b7e27c467282fe1d7e9ea278559bdc7290a3a235609ee22e1101f2",
     "folder": "linux-amd64"
   },
   "sdk_mac": {
-    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.10.1/rexglue-sdk-0.10.1-mac-amd64.zip",
-    "sha256": "966140fb56d4e59407b6c036724ad563f517d4e5236180b1b02c2b4fe6fc74f8",
+    "url": "https://github.com/rexglue/rexglue-sdk/releases/download/v0.12.0/rexglue-sdk-0.12.0-mac-amd64.zip",
+    "sha256": "98d2e23111225bdfd624f46fffdeb27cc03ae373b6bb4e20664887a046f9b3e3",
     "folder": "mac-amd64"
   },
   "sdk_source": {
     "repo": "https://github.com/rexglue/rexglue-sdk.git",
-    "commit": "bd833a2ab69d305f99ddf57418fc38ffec8af93d",
-    "note": "the pinned SDK built from source with its Vulkan renderer (x360port sdkvk); Windows builds ship D3D12 only",
-    "patches": [
-      {
-        "name": "gpu-backend-cvar",
-        "file": "src/ui/rex_app.cpp",
-        "old": "    .lifecycle(rex::cvar::Lifecycle::kInitOnly);\n\nnamespace rex {",
-        "new": "    .lifecycle(rex::cvar::Lifecycle::kInitOnly);\n// Port patch: which of the plugin's renderers to use when it has more than one.\nREXCVAR_DEFINE_STRING(gpu_backend, \"any\", \"GPU\",\n                      \"Renderer of the GPU plugin: any (Direct3D 12 first where built), d3d12 or vulkan\")\n    .lifecycle(rex::cvar::Lifecycle::kInitOnly);\n\nnamespace rex {"
-      },
-      {
-        "name": "gpu-backend-use",
-        "file": "src/ui/rex_app.cpp",
-        "old": "    config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin);",
-        "new": "    config_.graphics = rex::system::LoadGpuPlugin(config_.gpu_plugin, REXCVAR_GET(gpu_backend));"
-      }
-    ]
+    "commit": "80d48f47ea2e68a5edcc8aec8ba758d8de07fefe",
+    "note": "Source of the release packages, which include Vulkan and (on Windows) D3D12. Upstream gpu.driver selects the renderer; FPSCR masking is upstream too."
   }
 }

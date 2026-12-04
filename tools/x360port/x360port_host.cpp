@@ -1,8 +1,7 @@
 // Generic port host additions (tools/x360port), compiled into every generic Xbox 360 port.
 //
 // Low guest memory: on the console the 4 KB-page heap starts at 0x00010000, and titles read there through null
-// pointers plus an offset before the pointer is set (Skate 3 reads 0x00012160 from a global its own init fills in a
-// few instructions later, and overwrites what it read). There the read returns whatever is mapped; under the runtime
+// pointers plus an offset before the pointer is set. There the read returns whatever is mapped; under the runtime
 // the page is not committed and the read is a fatal access violation. A read of an uncommitted page in the low 16 MB
 // of guest memory gets a zero page, read-only, and the instruction runs again. Writes are left alone: a write there is
 // a real bug the runtime should report.
@@ -75,7 +74,7 @@ const struct Install {
 // Untranslated code runs emulated instead of stopping the game.
 //
 // An indirect call to an address the translation holds no function for went to the runtime's
-// rex::runtime::ResolveIndirectFunction, whose answer reports "Call to invalid or unregistered function" and stops.
+// rex::ppc::ResolveFunction, whose answer reports "Call to invalid or unregistered function" and stops.
 // The game's import of that function is redirected here: a target in the title's code gets a trampoline that runs
 // the PowerPC code on Unicorn (unicorn.dll next to the game) over the guest memory, in the 32-bit address mode the
 // title's MSR has. Whenever the emulated code reaches an address with a translated function, emulation pauses and the
@@ -89,7 +88,8 @@ const struct Install {
 #if defined(_WIN32) && defined(X360PORT_FALLBACK)
 #include <unicorn/unicorn.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/func.h>
+#include <rex/ppc/recompiled_code.h>
+#include <rex/kernel/title_runtime.h>
 #include <filesystem>
 #include <mutex>
 #include <string>
@@ -111,7 +111,8 @@ struct {
 
 uc_engine *g_uc;
 std::mutex g_uc_lock;
-uint32_t g_code_base, g_code_size, g_table;   // the function table: g_membase + g_table + (address - code base) * 2
+uint32_t g_code_base, g_code_size;
+rex::kernel::TitleRuntime* g_title;
 uint8_t *g_membase;
 using ResolveFn = PPCFunc *(*)(uint32_t);
 ResolveFn g_resolve;
@@ -121,8 +122,9 @@ thread_local uint32_t t_mapped_base[1024], t_mapped_size[1024];
 thread_local unsigned t_mapped;
 
 PPCFunc *translated(uint32_t address) {
-  if (address - g_code_base >= g_code_size) return nullptr;
-  return *reinterpret_cast<PPCFunc **>(g_membase + g_table + uint64_t(address - g_code_base) * 2);
+  if (!g_title || (address & 3u)) return nullptr;
+  // The SDK owns the table, including explicit function_table_base and module mappings.
+  return g_title->FindFunction(address).value_or(nullptr);
 }
 
 void unmap_all() {
@@ -277,12 +279,14 @@ void trampoline(PPCContext &ctx, uint8_t *base) {
 }
 
 PPCFunc *resolve_hook(uint32_t target) {
+  if (PPCFunc* native = translated(target)) return native;
   if (g_uc && target - g_code_base < g_code_size && (target & 3u) == 0) return trampoline;
   return g_resolve(target);
 }
 
-// Redirects game.exe's import of rex::runtime::ResolveIndirectFunction to resolve_hook.
+// Redirects game.exe's import of rex::ppc::ResolveFunction to resolve_hook.
 bool hook_import() {
+  if (g_resolve) return true;  // TitleApp can unload and launch again in the same process.
   auto *image = reinterpret_cast<uint8_t *>(GetModuleHandleW(nullptr));
   auto *dos = reinterpret_cast<IMAGE_DOS_HEADER *>(image);
   auto *nt = reinterpret_cast<IMAGE_NT_HEADERS *>(image + dos->e_lfanew);
@@ -294,7 +298,7 @@ bool hook_import() {
       if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
       auto *by_name = reinterpret_cast<IMAGE_IMPORT_BY_NAME *>(image + names->u1.AddressOfData);
       if (std::strcmp(reinterpret_cast<const char *>(by_name->Name),
-                      "?ResolveIndirectFunction@runtime@rex@@YAP6AXAEAUPPCContext@@PEAE@ZI@Z") != 0)
+                      "?ResolveFunction@ppc@rex@@YAP6AXAEAUPPCContext@@PEAE@ZI@Z") != 0)
         continue;
       DWORD old;
       if (!VirtualProtect(&slots->u1.Function, sizeof(void *), PAGE_READWRITE, &old)) return false;
@@ -309,11 +313,15 @@ bool hook_import() {
 
 }  // namespace
 
-// Called by the generated app (game_app.h, OnPostLoadXexImage) once the title is loaded.
-void x360port_fallback_init(uint8_t *membase, uint32_t image_base, uint32_t image_size, uint32_t code_base,
-                            uint32_t code_size) {
+// Called by main.cpp, OnTitleLaunch, after loading and before any guest thread starts.
+void x360port_fallback_init(rex::kernel::TitleRuntime& title, uint32_t code_base, uint32_t code_size) {
+  g_title = &title;
+  g_membase = title.GetMembase().GetBase();
+  g_code_base = code_base;
+  g_code_size = code_size;
   const char *off = std::getenv("X360PORT_FALLBACK");
   if (off && std::strcmp(off, "0") == 0) return;
+  if (g_uc) return;  // Reuse the emulator after a title restart, with the new memory base.
   HMODULE dll = LoadLibraryA("unicorn.dll");
   if (!dll) return;
 #define UC_LOAD(field, name) \
@@ -331,15 +339,12 @@ void x360port_fallback_init(uint8_t *membase, uint32_t image_base, uint32_t imag
   uc_hook h1, h2;
   uc.hook_add(e, &h1, UC_HOOK_MEM_UNMAPPED, reinterpret_cast<void *>(&on_unmapped), nullptr, 1, 0);
   uc.hook_add(e, &h2, UC_HOOK_BLOCK, reinterpret_cast<void *>(&on_block), nullptr, 1, 0);
-  g_membase = membase;
-  g_code_base = code_base;
-  g_code_size = code_size;
-  g_table = image_base + image_size;
   g_uc = e;
   if (!hook_import()) g_uc = nullptr;
 }
 
 #else
 #include <cstdint>
-void x360port_fallback_init(uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t) {}
+namespace rex::kernel { class TitleRuntime; }
+void x360port_fallback_init(rex::kernel::TitleRuntime&, uint32_t, uint32_t) {}
 #endif
