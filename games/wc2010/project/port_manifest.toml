@@ -1,13 +1,15 @@
 # 2010 FIFA World Cup South Africa (Xbox 360) - ReXGlue project.
 
 [project]
-name = "wc2010"
-sdk_version = "0.10.0"
-game_root = "../analysis/executables"
+name = "port"
+sdk_version = "0.12.0"
+game_root = "@GAME_FILES@"
 
 [entrypoint]
-file_path = "../analysis/executables/default.xex"
+file_path = "@GAME_FILES@/default.xex"
 out_directory_path = "generated/default"
+# The default table place (end of this image) overlaps the game module's image.
+function_table_base = 0x87000000
 includes = []
 
 [entrypoint.functions]
@@ -16,7 +18,7 @@ includes = []
 
 [[modules]]
 guest_path = "fifadllzf.xex"
-file_path = "../analysis/executables/fifadllzf.xex"
+file_path = "@GAME_FILES@/fifadllzf.xex"
 out_directory_path = "generated/fifadllzf_xex"
 # CRT setjmp/longjmp of the game module (same code as FIFA Street 2012, located by signature).
 setjmp_address = 0x8283C680

@@ -1,9 +1,9 @@
-# wc2010 - ReXGlue Recompiled Project
+# game - ReXGlue Recompiled Project
 #
 # SDK boilerplate lives in generated/rexglue.cmake.
 
 cmake_minimum_required(VERSION 3.25)
-project(wc2010 LANGUAGES CXX)
+project(game LANGUAGES CXX)
 # Native layers shared by the ports (../../../shared).
 set(PORTS_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared" CACHE PATH
     "Native layers shared by the ports (tools/build_local.py passes it when it builds a copy of project/)")
@@ -19,29 +19,41 @@ set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
 include_directories(${PORT_INPUT_DIR})
 set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.12 REQUIRED)
+rexglue_project(port OUTPUT_DIR generated/default)
 
 # Launcher: native graphics system (no GPU plugin) and PC options.
 set(WC2010_SOURCES
     src/main.cpp
     ${PORTS_SHARED}/src/pc_settings.cpp
+    ${PORTS_SHARED}/src/io_compat.cpp
     src/pc_theme.cpp
     ${PORTS_SHARED}/src/pc_font.cpp
 )
 
 if(WIN32)
-    add_executable(wc2010 WIN32 ${WC2010_SOURCES})
+    add_executable(game WIN32 ${WC2010_SOURCES})
 else()
-    add_executable(wc2010 ${WC2010_SOURCES})
+    add_executable(game ${WC2010_SOURCES})
 endif()
-target_include_directories(wc2010 PRIVATE src)
+target_include_directories(game PRIVATE src)
 
 # No GPU_PLUGINS: the Xenos emulation plugin is intentionally not staged.
-rexglue_setup_target(wc2010)
+rexglue_setup_target(game)
+
+# Static libavcodec/libavutil (XMA) and libmspack (the menu font's LZX archive) from the SDK 0.10.1 package
+# (tools/build_local.py, kit.json "ffmpeg_libs"); SDK 0.12 keeps its own FFmpeg inside rexkernel.
+set(FFMPEG_LIB_DIR "" CACHE PATH "Folder with the static libavcodec, libavutil and libmspack")
+if(WIN32)
+    set(PORT_MSPACK_LIB "${FFMPEG_LIB_DIR}/mspack.lib")
+else()
+    set(PORT_MSPACK_LIB "${FFMPEG_LIB_DIR}/libmspack.a")
+endif()
+target_link_libraries(game PRIVATE "${PORT_MSPACK_LIB}")
 
 # Hooks on functions of the game module must be compiled into that module.
-if(TARGET wc2010_fifadllzf)
-    target_sources(wc2010_fifadllzf PRIVATE
+if(TARGET port_fifadllzf)
+    target_sources(port_fifadllzf PRIVATE
         src/kernel_extra.cpp
         src/input_hooks.cpp
         ${PORTS_SHARED}/src/native/d3d_hooks.cpp
@@ -56,22 +68,18 @@ if(TARGET wc2010_fifadllzf)
         src/pc_theme.cpp
         ${PORTS_SHARED}/src/pc_font.cpp
     )
-    target_include_directories(wc2010_fifadllzf PRIVATE src src/native)
-    # XMA decoding with the SDK's prebuilt libavcodec (Xenia FFmpeg fork); headers from
-    # the matching commit in third_party/ffmpeg.
+    target_include_directories(port_fifadllzf PRIVATE src src/native)
+    # XMA decoding: static libavcodec/libavutil from the SDK 0.10.1 package (tools/build_local.py, kit.json
+    # "ffmpeg_libs"); headers from the matching commit in third_party/ffmpeg.
+    target_include_directories(port_fifadllzf PRIVATE ../third_party/ffmpeg)
     if(WIN32)
-        target_include_directories(wc2010_fifadllzf PRIVATE ../third_party/ffmpeg)
-        find_library(WC2010_AVCODEC NAMES libavcodecrd libavcodec PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-        find_library(WC2010_AVUTIL NAMES libavutilrd libavutil PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-        target_link_libraries(wc2010_fifadllzf PRIVATE ${WC2010_AVCODEC} ${WC2010_AVUTIL})
+        target_link_libraries(port_fifadllzf PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" bcrypt)
     else()
-        # The same Xenia FFmpeg fork as on Windows (the system FFmpeg has no XMA decoder).
-        target_include_directories(wc2010_fifadllzf PRIVATE ../third_party/ffmpeg)
-        find_package(SDL3 REQUIRED CONFIG)
-        target_link_libraries(wc2010_fifadllzf PRIVATE rex::libavcodec rex::libavutil SDL3::SDL3)
+        target_link_libraries(port_fifadllzf PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a")
     endif()
+    target_link_libraries(port_fifadllzf PRIVATE "${PORT_MSPACK_LIB}" SDL3::SDL3-shared)
     if(WIN32)
-        target_link_libraries(wc2010_fifadllzf PRIVATE d3d11 dxgi xaudio2 ole32 bcrypt)
+        target_link_libraries(port_fifadllzf PRIVATE d3d11 dxgi xaudio2 ole32 bcrypt)
     endif()
 endif()
 
@@ -83,13 +91,10 @@ if(WIN32)
     target_compile_definitions(wc2010_shader_test PRIVATE NOMINMAX)
 endif()
 
-# Launcher dispatch table relocation (see src/wc2010_layout.h): appended to the
-# recompiled launcher's precompiled header so it is processed after the generated one.
-if(TARGET wc2010_recomp)
-    target_precompile_headers(wc2010_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/wc2010_layout.h")
-endif()
-if(TARGET wc2010_fifadllzf)
-    target_precompile_headers(wc2010_fifadllzf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/wc2010_dll_dispatch.h")
+# Null indirect calls of the game module are skipped (shared/src/native/null_indirect_call.h), appended to
+# its precompiled header after the generated one.
+if(TARGET port_fifadllzf)
+    target_precompile_headers(port_fifadllzf PRIVATE "${PORTS_SHARED}/src/native/null_indirect_call.h")
 endif()
 
 # Vulkan option of the settings menu: DXVK's d3d11.dll/dxgi.dll in vulkan\ next to the
@@ -97,21 +102,21 @@ endif()
 set(DXVK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/dxvk-3.1.1" CACHE PATH
     "DXVK release for Windows (x64/d3d11.dll, x64/dxgi.dll, LICENSE)")
 if(WIN32 AND EXISTS "${DXVK_DIR}/x64/d3d11.dll")
-    add_custom_command(TARGET wc2010 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:wc2010>/vulkan"
+    add_custom_command(TARGET game POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:game>/vulkan"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/x64/d3d11.dll" "${DXVK_DIR}/x64/dxgi.dll"
-                "$<TARGET_FILE_DIR:wc2010>/vulkan/")
+                "$<TARGET_FILE_DIR:game>/vulkan/")
     if(EXISTS "${DXVK_DIR}/LICENSE")
-        add_custom_command(TARGET wc2010 POST_BUILD
+        add_custom_command(TARGET game POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/LICENSE"
-                    "$<TARGET_FILE_DIR:wc2010>/vulkan/LICENSE.dxvk.txt")
+                    "$<TARGET_FILE_DIR:game>/vulkan/LICENSE.dxvk.txt")
     endif()
 endif()
 
 # Native HLSL compiler for Linux (no Windows compiler DLL).
 include(${PORTS_SHARED}/src/platform/native_shader_compiler.cmake)
 if(TARGET native_shader_compiler)
-    foreach(_native_target IN ITEMS wc2010 wc2010_fifadllzf)
+    foreach(_native_target IN ITEMS game port_fifadllzf)
         if(TARGET ${_native_target})
             target_link_libraries(${_native_target} PRIVATE native_shader_compiler)
         endif()

@@ -99,13 +99,16 @@ class AudioRegisters {
     contexts_physical_ = memory->GetPhysicalAddress(contexts_virtual_);
     registers_.fill(0);
     registers_[0x600] = contexts_physical_;  // ContextArrayAddress
-    // SDK 0.12 routes the block to one recipient; its own XMA decoder attaches when the kernel starts,
-    // and this later attach takes the block over for the title.
-    rex::ppc::AttachMMIO(rex::ppc::MMIOBlock::kAPU, {this, ReadThunk, WriteThunk});
+    Attach();
     REXLOG_INFO("native audio: XMA context array at {:08X} (physical {:08X})", contexts_virtual_, contexts_physical_);
     return true;
   }
   void Shutdown() { rex::ppc::DetachMMIO(rex::ppc::MMIOBlock::kAPU, this); }
+
+  // SDK 0.12 routes the block to one recipient, the last one attached. The SDK's own XMA decoder attaches
+  // it when guest audio starts in TitleRuntime::Launch, after the graphics driver's AttachTitle, so the
+  // native engine attaches again when the game creates its first XMA context.
+  void Attach() { rex::ppc::AttachMMIO(rex::ppc::MMIOBlock::kAPU, {this, ReadThunk, WriteThunk}); }
 
   void SetHandlers(const Handlers& handlers) {
     kick_.store(handlers.kick);

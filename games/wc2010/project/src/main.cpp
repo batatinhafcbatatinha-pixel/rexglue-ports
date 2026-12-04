@@ -1,7 +1,4 @@
-// wc2010 - ReXGlue Recompiled Project
+#include "generated/default/port_init.h"
+#include "port_app.h"
 
-#include "generated/default/wc2010_init.h"
-
-#include "wc2010_app.h"
-
-REX_DEFINE_APP(wc2010, Wc2010App::Create)
+REX_TITLE_APP(PortApp)

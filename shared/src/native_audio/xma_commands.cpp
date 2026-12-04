@@ -82,8 +82,12 @@ bool InstallXmaCommands(rex::kernel::GuestAddressSpace* memory) {
   // SDK 0.12 routes the APU register block (0x7FEA0000) to one recipient; its own XMA decoder attaches
   // when the kernel starts, and this later attach takes the block over for the title.
   (void)memory;
+  AttachXmaCommands();
+  return true;
+}
+
+void AttachXmaCommands() {
   static int recipient;
   rex::ppc::AttachMMIO(rex::ppc::MMIOBlock::kAPU, {&recipient, Read, Write});
-  return true;
 }
 }

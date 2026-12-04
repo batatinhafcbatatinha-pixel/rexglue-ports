@@ -649,6 +649,7 @@ class XmaEngine {
       h.lock = [](uint32_t i) { XmaEngine::Get().LockIndex(i); };
       h.clear = [](uint32_t i) { XmaEngine::Get().ClearIndex(i); };
       audio->SetHandlers(h);
+      audio->Attach();  // after the SDK's XMA decoder attached the block (native_systems.h)
       ready_ = true;
       worker_ = std::thread([this] { Loop(); });
       worker_.detach();

@@ -37,7 +37,11 @@
 #include <rex/kernel/heap.h>
 #include <rex/kernel/types/status.h>
 
-#include "generated/default/port_init.h"   // every port project is named "port" (SDK 0.12 template)
+#include "generated/default/port_init.h"
+#if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
+#else /* madagascar3 doritos */
+#include "xma_commands.h"
+#endif /* PORT_GAME */   // every port project is named "port" (SDK 0.12 template)
 #include "audio_system.h"
 #include "xma_engine.h"
 #include "xma_fields.h"
@@ -156,6 +160,11 @@ uint32_t ReadField(uint8_t* base, uint32_t context, xf::Field f) {
 
 // XMACreateContext(u32* out_context)
 REX_HOOK_RAW(__imp__XMACreateContext) {
+#if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
+#else /* madagascar3 doritos */
+  static const bool attached = (m3audio::AttachXmaCommands(), true);  // xma_commands.h
+  (void)attached;
+#endif /* PORT_GAME */
   uint32_t context = XmaEngine::Get().Allocate();
   Store32(base, ctx.r3.u32, context);
   ctx.r3.u64 = context ? X_STATUS_SUCCESS : X_STATUS_NO_MEMORY;

@@ -10,3 +10,7 @@ third_party/
 *.log
 *.exe
 *.pdb
+
+# Built privately by tools/build_local.py
+.local/
+__pycache__/

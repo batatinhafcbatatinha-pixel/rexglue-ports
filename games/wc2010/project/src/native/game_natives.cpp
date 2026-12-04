@@ -17,10 +17,9 @@
 #include <time.h>
 #endif
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/ppc/context.h>
-#include <rex/ppc/intrinsics.h>
 #include "guest_device.h"
 
 namespace wc2010 {
