@@ -9,7 +9,7 @@
 
 #include <rex/ppc/hook.h>
 #include <rex/logging/log_category.h>
-#include <rex/system/thread_state.h>
+#include <rex/ppc/call.h>
 
 #include "native/guest_device.h"
 
@@ -115,8 +115,7 @@ LONG CALLBACK WatchHandler(EXCEPTION_POINTERS* e) {
     int n = g_watch_hits.fetch_add(1);
     if (n < 256) {
       g_watch_log[n] = {rip, target, {}};
-      if (auto* ts = rex::runtime::ThreadState::Get()) {
-        auto* c = ts->context();
+      if (auto* c = rex::ppc::GetBoundThread().ctx) {
         auto be = [](uint32_t a) {
           uint32_t v;
           std::memcpy(&v, reinterpret_cast<const uint8_t*>(0x200000000ull + a), 4);
@@ -293,8 +292,7 @@ LONG CALLBACK YWatchHandler(EXCEPTION_POINTERS* e) {
   }
   if (hit && g_yw_hits.fetch_add(1) < 300) {
     std::string chain;
-    if (auto* ts = rex::runtime::ThreadState::Get()) {
-      auto* c = ts->context();
+    if (auto* c = rex::ppc::GetBoundThread().ctx) {
       chain = std::format("lr={:08X} r3={:08X} r31={:08X} r30={:08X}", uint32_t(c->lr), c->r3.u32, c->r31.u32,
                           c->r30.u32);
       uint32_t sp = c->r1.u32;
@@ -352,8 +350,7 @@ LONG CALLBACK HwbpHandler(EXCEPTION_POINTERS* e) {
   e->ContextRecord->Dr6 = 0;
   if (g_hwbp_hits.fetch_add(1) < 3000) {
     std::string chain;
-    if (auto* ts = rex::runtime::ThreadState::Get()) {
-      auto* c = ts->context();
+    if (auto* c = rex::ppc::GetBoundThread().ctx) {
       chain = std::format("lr={:08X} r1={:08X} r3={:08X} r4={:08X} r5={:08X} r30={:08X} r31={:08X}", uint32_t(c->lr),
                           c->r1.u32, c->r3.u32, c->r4.u32, c->r5.u32, c->r30.u32, c->r31.u32);
       uint32_t sp = c->r1.u32;

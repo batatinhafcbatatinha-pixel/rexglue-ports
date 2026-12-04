@@ -31,9 +31,6 @@
 #endif /* PORT_GAME */
 #include <rex/logging/log_category.h>
 #include <rex/memory.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xthread.h>
 #include <string>
 
 #include <algorithm>
@@ -46,13 +43,7 @@
 
 #include "guest_device.h"
 #include "renderer.h"
-#if PORT_GAME == PORT_GAME_COPA2014
-#include "copa_graphics.h"
-#elif PORT_GAME == PORT_GAME_WC2010
-#include "wc2010_graphics.h"
-#else /* street4 */
-#include "street4_graphics.h"
-#endif /* PORT_GAME */
+#include "native_systems.h"
 
 #if PORT_GAME == PORT_GAME_COPA2014
 using namespace copa;
@@ -61,6 +52,7 @@ using namespace wc2010;
 #else /* street4 */
 using namespace street4;
 #endif /* PORT_GAME */
+using NativeGraphicsSystem = native_d3d::GraphicsDriver;
 
 namespace {
 
@@ -91,24 +83,8 @@ void StartStatsThread() {
                     g_counters.clears.load(), g_counters.callbacks.load(),
                     g_counters.timestamps.load(), g_counters.kicks.load(),
                     g_counters.tiling.load());
-        // Last call return address of each guest thread (where it is waiting).
-        auto* ks = rex::Runtime::instance()->kernel_state();
-        std::string lrs;
-        for (uint32_t id = 1; id < 256; ++id) {
-          auto t = ks->GetThreadByID(id);
-          if (!t || !t->thread_state() || !t->thread_state()->context()) continue;
-          auto* c = t->thread_state()->context();
-          lrs += std::format(" [{} lr={:08X} r3={:08X}]", id, c->lr, c->r3.u32);
-        }
-#if PORT_GAME == PORT_GAME_COPA2014
-        REXLOG_INFO("copa threads:{}", lrs);
-#elif PORT_GAME == PORT_GAME_WC2010
-        REXLOG_INFO("wc2010 threads:{}", lrs);
-#else /* street4 */
-        REXLOG_INFO("street4 threads:{}", lrs);
-#endif /* PORT_GAME */
         if (uint32_t d = g_device.load()) {
-          uint8_t* b = rex::Runtime::instance()->memory()->virtual_membase();
+          uint8_t* b = native_d3d::detail::Memory()->GetVirtualMembase();
           uint32_t blk = LoadBE32(GuestPtr(b, d + dev::kStatusBlock));
 #if PORT_GAME == PORT_GAME_COPA2014
           REXLOG_INFO("copa device {:08X}: 2B90={} ts={:08X} done={:08X} flags2B3C={:02X} 2B3D={:02X}",
@@ -239,7 +215,7 @@ void PublishCompletion(uint8_t* base, uint32_t dev) {
 void PollCompletion(void*) {
   uint32_t dev = g_device;
   if (!dev) return;
-  uint8_t* base = rex::Runtime::instance()->memory()->virtual_membase();
+  uint8_t* base = native_d3d::detail::Memory()->GetVirtualMembase();
   PublishCompletion(base, dev);
 }
 

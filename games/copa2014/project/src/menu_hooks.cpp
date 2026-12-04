@@ -8,8 +8,8 @@
 #include <chrono>
 #include <cstdlib>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "native/guest_device.h"
 #include "pc_settings.h"

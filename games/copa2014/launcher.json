@@ -7,7 +7,7 @@
  "kit_asset": null,
  "play": "Play-FIFA-World-Cup-2014.cmd",
  "setup": "../../tools/port-installer/setup/setup.ps1",
- "exe": ".local/build/copa2014.exe",
+ "exe": ".local/build/game.exe",
  "ini": ".local/build/copa2014-pc.ini",
  "section": "opcoes",
  "vulkan_dir": ".local/build/vulkan",

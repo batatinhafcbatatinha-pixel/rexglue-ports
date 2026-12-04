@@ -10,7 +10,7 @@ Where things are in this repository and where to change what. Ports are built ag
 | `games/<port>/` | One port: `kit.json` (SDK packages, build target `game`, manifest), `launcher.json`, `tools/` (build and play scripts), `project/` (CMake project, codegen manifest `port_manifest.toml` and its TOML includes, `src/`). |
 | `games/<port>/project/src/` | The port's own code: `main.cpp` (same in every port), `port_app.h` (the SDK app: settings, modules, drivers), hooks of game functions, the port's menu and theme. |
 | `shared/src/` | Code used by several ports (listed below). Ports add these files to their CMake source list by `${PORTS_SHARED}/src/...`. |
-| `shared/src/native/` | The Direct3D 9-style renderer used by ports that draw through hooks of the game's Direct3D calls (`d3d_hooks.cpp`, `renderer.cpp`, `shader_translator.cpp`, `texture_loader.cpp`, `native_audio.cpp`). |
+| `shared/src/native/` | The Direct3D 9-style renderer used by ports that draw through hooks of the game's Direct3D calls (`d3d_hooks.cpp`, `renderer.cpp`, `shader_translator.cpp`, `texture_loader.cpp`, `native_audio.cpp`), and their SDK 0.12 pieces: `native_systems.h` (graphics driver `native_d3d::GraphicsDriver` with the vblank/GPU-callback interrupt thread, the XMA register block `native_d3d::AudioRegisters`, and the executable exports `PortNativeGraphics` / `PortNativeAudio` that game code in a DLL module uses), `xma_context.h` (XMA context layout and packet helpers, private in SDK 0.12), `null_indirect_call.h` (skips null indirect calls of a module; appended to its precompiled header). |
 | `shared/src/native_gpu/` | The command-buffer renderer used by ports that run the game's own Direct3D library and translate its packets (`gpu_hooks.cpp`, `renderer.cpp`, `textures.cpp`, `xenos_hlsl.cpp`), plus the SDK 0.12 graphics driver (`gpu_driver.h`) and app (`native_port_app.h`). |
 | `shared/src/native_audio/` | XMA decoding on the host (`xma_engine.cpp`, FFmpeg), the audio render-driver replacement (`audio_system.cpp`, SDL3 output) and the hooks of the kernel's XMA and XAudio exports (`audio_exports.cpp`). |
 | `shared/src/platform/` | Win32 and POSIX helpers: window handle of the SDK's UI (`native_host_window.h`), shader compiler, Win32 shims for Linux and macOS. |
@@ -28,6 +28,7 @@ Where things are in this repository and where to change what. Ports are built ag
 | `shared/src/pc_font.cpp`, `lzx_mspack.h` | The menu font decoded from the game's own archive; LZX through libmspack (static library from the SDK 0.10.1 package). | Font loading. |
 | `shared/src/xxh_compat.h` | `XXH3_64bits` over `rex::HashXXH3` (SDK 0.12 has no xxhash target). | — |
 | `shared/src/script_input.h` | The scripted input driver for tests (`<PORT>_INPUT` file). | Test input. |
+| `shared/src/native_gpu/native_port_app.h` | The title app of every port: drivers module (graphics `native`, input `script`), PC settings, `game` folder. A port's `port_app.h` defines `PORT_SCRIPT_INPUT_ENV`, and optionally `PORT_GRAPHICS_DRIVER` (another driver type, such as `native_d3d::GraphicsDriver`) and `PORT_REGISTER_SETTINGS`, before including it. | Startup settings shared by all ports. |
 
 ## SDK 0.12 rules learned in the migration
 
@@ -43,6 +44,17 @@ Where things are in this repository and where to change what. Ports are built ag
   the command line takes dotted names (`--hid.mnk_mode=true`, `--<scope>.<option>`).
 - **Removed SDK pieces.** fmt (`std::format`), xxhash (`rex::HashXXH3`), LZX and the bundled FFmpeg
   libraries (static FFmpeg and libmspack come from the SDK 0.10.1 package, `kit.json` `ffmpeg_libs`).
+- **MMIO.** The GPU (0x7FC80000) and APU (0x7FEA0000) register blocks go to one recipient each through
+  `rex::ppc::AttachMMIO`; the SDK's own XMA decoder attaches the APU block at startup, and a port's later
+  attach takes it over (`AddVirtualMappedRange` is gone).
+- **Write watch.** The renderer caches watch CPU writes to guest physical pages through
+  `rex::IPhysicalWriteWatch` (`AddWriteListener`, `WatchPhysicalWrites`), handed to the graphics driver's
+  `AttachTitle`.
+- **Host threads.** A host thread that calls into the title (mixer callbacks, interrupts) is started with
+  `IGuestInterrupts::StartHostThread` and calls with `rex::ppc::HostToGuestCall`.
+- **DLL modules.** `[[modules]]` entries build as shared libraries named `port_<file stem with dots as
+  underscores>` (a module `game.xex.dll` builds as `port_game_xex`); hooks of the module's functions are compiled into that target. When
+  the entrypoint's function table would overlap a module image, the manifest's `function_table_base` moves it.
 - **Codegen.** The manifest's `[rexcrt]` is `[shim]`; the generated init header is
   `generated/default/port_init.h`; CMake uses `find_package(rexglue 0.12)` and
   `rexglue_project(port OUTPUT_DIR generated/default)`.

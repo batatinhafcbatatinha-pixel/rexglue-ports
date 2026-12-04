@@ -49,26 +49,16 @@ extern "C" {
 #include "libavcodec/avcodec.h"
 }
 
-#include <rex/audio/xma/context.h>
-#include <rex/audio/xma/helpers.h>
+#include <rex/ppc/call.h>
 #include <rex/ppc/hook.h>
+#include <rex/ppc/recompiled_code.h>
 #include <rex/logging/log_category.h>
 #include "pc_settings.h"
-#include <rex/runtime.h>
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
+#include "xma_context.h"
 
 #include "guest_device.h"
 #include "port_input.h"
-#if PORT_GAME == PORT_GAME_COPA2014
-#include "copa_audio.h"
-#elif PORT_GAME == PORT_GAME_WC2010
-#include "wc2010_audio.h"
-#else /* street4 */
-#include "street4_audio.h"
-#endif /* PORT_GAME */
+#include "native_systems.h"
 
 using rex::audio::XMA_CONTEXT_DATA;
 namespace xma = rex::audio::xma;
@@ -89,7 +79,7 @@ constexpr uint32_t kMaxFrameSizeInBits = 0x4000 - kBitsPerPacketHeader;
 constexpr uint32_t kDecoderStartPadding = 192;
 constexpr int kSampleRates[4] = {24000, 32000, 44100, 48000};
 
-rex::memory::Memory* Memory() { return rex::Runtime::instance()->memory(); }
+rex::kernel::GuestAddressSpace* Memory() { return native_d3d::detail::Memory(); }
 
 // Diagnostics counters (logged by the audio thread every 2 s).
 std::atomic<uint64_t> g_xma_created{0}, g_xma_kicks{0}, g_xma_frames{0}, g_xma_errors{0},
@@ -115,7 +105,7 @@ void StoreBE(uint8_t* base, uint32_t address, uint32_t value) {
   std::memcpy(street4::GuestPtr(base, address), &value, 4);
 #endif /* PORT_GAME */
 }
-uint8_t* Physical(uint32_t address) { return Memory()->TranslatePhysical(address); }
+uint8_t* Physical(uint32_t address) { return Memory()->TranslatePhysical<uint8_t*>(address); }
 
 // ------------------------------------------------------------------------ bit stream
 class BitStream {
@@ -196,7 +186,7 @@ class XmaContext {
     // the context so the game can rewrite it (new buffers / offsets); decoding it now would
     // race those edits and store a stale read offset over them.
     if (!enabled.exchange(false)) return;
-    uint8_t* ptr = Memory()->TranslateVirtual(guest);
+    uint8_t* ptr = Memory()->TranslateVirtual<uint8_t*>(guest);
     XMA_CONTEXT_DATA data(ptr);
     const XMA_CONTEXT_DATA initial = data;
     if (!data.output_buffer_valid) return;
@@ -248,7 +238,7 @@ class XmaContext {
   void Clear() {
     std::lock_guard g(lock);
     enabled = false;
-    uint8_t* ptr = Memory()->TranslateVirtual(guest);
+    uint8_t* ptr = Memory()->TranslateVirtual<uint8_t*>(guest);
     XMA_CONTEXT_DATA data(ptr);
     data.input_buffer_0_valid = 0;
     data.input_buffer_1_valid = 0;
@@ -265,7 +255,7 @@ class XmaContext {
     allocated = false;
     enabled = false;
     ResetDecoder();
-    std::memset(Memory()->TranslateVirtual(guest), 0, 64);
+    std::memset(Memory()->TranslateVirtual<uint8_t*>(guest), 0, 64);
   }
 
   void ResetDecoder() {
@@ -619,22 +609,22 @@ class XmaEngine {
   bool Init() {
     std::call_once(once_, [this] {
 #if PORT_GAME == PORT_GAME_COPA2014
-      auto* audio = copa::NativeAudioSystem::Get();
+      auto* audio = native_d3d::AudioRegisters::Get();
 #elif PORT_GAME == PORT_GAME_WC2010
-      auto* audio = wc2010::NativeAudioSystem::Get();
+      auto* audio = native_d3d::AudioRegisters::Get();
 #else /* street4 */
-      auto* audio = street4::NativeAudioSystem::Get();
+      auto* audio = native_d3d::AudioRegisters::Get();
 #endif /* PORT_GAME */
       if (!audio) return;
       array_physical_ = audio->contexts_physical();
       array_virtual_ = audio->contexts_virtual();
       if (!array_virtual_) return;
 #if PORT_GAME == PORT_GAME_COPA2014
-      for (uint32_t i = 0; i < copa::NativeAudioSystem::kContextCount; ++i) {
+      for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
 #elif PORT_GAME == PORT_GAME_WC2010
-      for (uint32_t i = 0; i < wc2010::NativeAudioSystem::kContextCount; ++i) {
+      for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
 #else /* street4 */
-      for (uint32_t i = 0; i < street4::NativeAudioSystem::kContextCount; ++i) {
+      for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
 #endif /* PORT_GAME */
         contexts_[i].guest = array_virtual_ + i * 64;
         if (!contexts_[i].Setup()) {
@@ -649,11 +639,11 @@ class XmaEngine {
         }
       }
 #if PORT_GAME == PORT_GAME_COPA2014
-      copa::NativeAudioSystem::Handlers h;
+      native_d3d::AudioRegisters::Handlers h;
 #elif PORT_GAME == PORT_GAME_WC2010
-      wc2010::NativeAudioSystem::Handlers h;
+      native_d3d::AudioRegisters::Handlers h;
 #else /* street4 */
-      street4::NativeAudioSystem::Handlers h;
+      native_d3d::AudioRegisters::Handlers h;
 #endif /* PORT_GAME */
       h.kick = [](uint32_t i) { XmaEngine::Get().KickIndex(i); };
       h.lock = [](uint32_t i) { XmaEngine::Get().LockIndex(i); };
@@ -700,11 +690,11 @@ class XmaEngine {
     if (!Init() || guest < array_virtual_) return nullptr;
     uint32_t index = (guest - array_virtual_) / 64;
 #if PORT_GAME == PORT_GAME_COPA2014
-    return index < copa::NativeAudioSystem::kContextCount ? &contexts_[index] : nullptr;
+    return index < native_d3d::AudioRegisters::kContextCount ? &contexts_[index] : nullptr;
 #elif PORT_GAME == PORT_GAME_WC2010
-    return index < wc2010::NativeAudioSystem::kContextCount ? &contexts_[index] : nullptr;
+    return index < native_d3d::AudioRegisters::kContextCount ? &contexts_[index] : nullptr;
 #else /* street4 */
-    return index < street4::NativeAudioSystem::kContextCount ? &contexts_[index] : nullptr;
+    return index < native_d3d::AudioRegisters::kContextCount ? &contexts_[index] : nullptr;
 #endif /* PORT_GAME */
   }
 
@@ -729,11 +719,11 @@ class XmaEngine {
   bool ready_ = false;
   uint32_t array_physical_ = 0, array_virtual_ = 0;
 #if PORT_GAME == PORT_GAME_COPA2014
-  std::array<XmaContext, copa::NativeAudioSystem::kContextCount> contexts_;
+  std::array<XmaContext, native_d3d::AudioRegisters::kContextCount> contexts_;
 #elif PORT_GAME == PORT_GAME_WC2010
-  std::array<XmaContext, wc2010::NativeAudioSystem::kContextCount> contexts_;
+  std::array<XmaContext, native_d3d::AudioRegisters::kContextCount> contexts_;
 #else /* street4 */
-  std::array<XmaContext, street4::NativeAudioSystem::kContextCount> contexts_;
+  std::array<XmaContext, native_d3d::AudioRegisters::kContextCount> contexts_;
 #endif /* PORT_GAME */
   std::mutex mutex_, wake_mutex_;
   std::condition_variable wake_;
@@ -804,7 +794,7 @@ class RenderDriver {
       if (!clients_[i].callback) {
         // The callback receives a pointer to a guest word holding its argument.
         uint32_t wrapped = Memory()->SystemHeapAlloc(4);
-        StoreBE(Memory()->virtual_membase(), wrapped, argument);
+        StoreBE(Memory()->GetVirtualMembase(), wrapped, argument);
         clients_[i] = {callback, wrapped};
         Start();
         return 0x41550000u | i;
@@ -849,17 +839,21 @@ class RenderDriver {
   void Start() {
     if (started_) return;
     started_ = true;
-    auto* ks = rex::Runtime::instance()->kernel_state();
-    thread_ = rex::system::object_ref<rex::system::XHostThread>(new rex::system::XHostThread(
-        ks, 256 * 1024, 0, [this]() { return Loop(); }));
-#if PORT_GAME == PORT_GAME_COPA2014
-    thread_->set_name("Copa Audio");
-#elif PORT_GAME == PORT_GAME_WC2010
-    thread_->set_name("Wc2010 Audio");
-#else /* street4 */
-    thread_->set_name("Street4 Audio");
-#endif /* PORT_GAME */
-    thread_->Create();
+    // A thread the SDK started, so it may call into the title (the game's mixer callbacks).
+    auto* gfx = native_d3d::GraphicsDriver::Get();
+    if (!gfx) {
+      REXLOG_ERROR("native audio: no native graphics driver; audio thread not started");
+      return;
+    }
+    auto started = gfx->StartHostThread("Native Audio", [this](std::stop_token stop) {
+      stop_ = stop;
+      Loop();
+    });
+    if (!started) {
+      REXLOG_ERROR("native audio: thread not started: {}", started.error().message);
+      return;
+    }
+    thread_ = std::move(*started);
   }
 
   bool InitXAudio() {
@@ -930,15 +924,13 @@ class RenderDriver {
 #else /* street4 */
     if (!audio) REXLOG_ERROR("street4 audio: XAudio2 unavailable, audio output disabled");
 #endif /* PORT_GAME */
-    auto* dispatcher = rex::Runtime::instance()->function_dispatcher();
-    auto* thread = rex::system::XThread::GetCurrentThread();
     std::deque<std::vector<float>> in_flight;
     auto next = std::chrono::steady_clock::now();
     auto next_log = next;
     auto last_progress = next;
     uint32_t last_queued = 0;
     bool was_stalled = false;
-    while (true) {
+    while (!stop_.stop_requested()) {
       if (std::chrono::steady_clock::now() >= next_log) {
         next_log += std::chrono::seconds(2);
 #if PORT_GAME == PORT_GAME_COPA2014
@@ -952,22 +944,22 @@ class RenderDriver {
                     g_xma_created.load(), g_xma_kicks.load(), g_xma_frames.load(),
                     g_xma_errors.load(), g_driver_callbacks.load(), g_driver_submits.load(), audio);
 #if PORT_GAME == PORT_GAME_COPA2014
-        if (auto* a = copa::NativeAudioSystem::Get()) {
+        if (auto* a = native_d3d::AudioRegisters::Get()) {
 #elif PORT_GAME == PORT_GAME_WC2010
-        if (auto* a = wc2010::NativeAudioSystem::Get()) {
+        if (auto* a = native_d3d::AudioRegisters::Get()) {
 #else /* street4 */
-        if (auto* a = street4::NativeAudioSystem::Get()) {
+        if (auto* a = native_d3d::AudioRegisters::Get()) {
 #endif /* PORT_GAME */
           uint32_t in_valid = 0, out_valid = 0, err = 0, loops = 0, busy = 0;
 #if PORT_GAME == PORT_GAME_COPA2014
-          for (uint32_t i = 0; i < copa::NativeAudioSystem::kContextCount; ++i) {
-            XMA_CONTEXT_DATA c(copa::GuestPtr(Memory()->virtual_membase(), a->contexts_virtual() + i * 64));
+          for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
+            XMA_CONTEXT_DATA c(copa::GuestPtr(Memory()->GetVirtualMembase(), a->contexts_virtual() + i * 64));
 #elif PORT_GAME == PORT_GAME_WC2010
-          for (uint32_t i = 0; i < wc2010::NativeAudioSystem::kContextCount; ++i) {
-            XMA_CONTEXT_DATA c(wc2010::GuestPtr(Memory()->virtual_membase(), a->contexts_virtual() + i * 64));
+          for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
+            XMA_CONTEXT_DATA c(wc2010::GuestPtr(Memory()->GetVirtualMembase(), a->contexts_virtual() + i * 64));
 #else /* street4 */
-          for (uint32_t i = 0; i < street4::NativeAudioSystem::kContextCount; ++i) {
-            XMA_CONTEXT_DATA c(street4::GuestPtr(Memory()->virtual_membase(), a->contexts_virtual() + i * 64));
+          for (uint32_t i = 0; i < native_d3d::AudioRegisters::kContextCount; ++i) {
+            XMA_CONTEXT_DATA c(street4::GuestPtr(Memory()->GetVirtualMembase(), a->contexts_virtual() + i * 64));
 #endif /* PORT_GAME */
             in_valid += c.IsAnyInputBufferValid();
             out_valid += c.output_buffer_valid;
@@ -1044,7 +1036,7 @@ class RenderDriver {
         if (!c.callback) continue;
         uint64_t args[] = {c.argument};
         ++g_driver_callbacks;
-        dispatcher->Execute(thread->thread_state(), c.callback, args, 1);
+        rex::ppc::HostToGuestCall<uint64_t>(rex::ppc::ResolveFunction(c.callback), args[0]);
       }
       std::vector<std::vector<float>> frames;
       {
@@ -1100,7 +1092,8 @@ class RenderDriver {
   Client clients_[kClients];
   std::deque<std::vector<float>> queue_;
   bool started_ = false;
-  rex::system::object_ref<rex::system::XHostThread> thread_;
+  rex::ScopeGuard thread_;
+  std::stop_token stop_;
   float volume_ = 1.0f;
 #ifdef _WIN32
   IXAudio2* xaudio_ = nullptr;

@@ -14,8 +14,8 @@
 #include <set>
 #include <string>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 #include "guest_device.h"
 #include "pc_settings.h"

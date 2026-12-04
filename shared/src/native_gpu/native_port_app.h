@@ -2,6 +2,8 @@
 // Direct3D calls are served by the native D3D11 renderer, whose driver (gpu_driver.h) also starts the native
 // audio system (no APU model). The game's port_app.h defines PORT_SCRIPT_INPUT_ENV before including this:
 // <that variable>=<file> adds a scripted pad for tests (script_input.h) beside the real ones.
+// A port with another graphics driver (the D3D-hook ports, native/native_systems.h) includes that driver's
+// header and defines PORT_GRAPHICS_DRIVER to its type first.
 #pragma once
 #ifndef PORT_SCRIPT_INPUT_ENV
 #error define PORT_SCRIPT_INPUT_ENV before including native_port_app.h
@@ -11,7 +13,10 @@
 #include <rex/app/title_app.h>
 #include <rex/driver_module.h>
 #include <rex/platform/file.h>
+#ifndef PORT_GRAPHICS_DRIVER
 #include "native_gpu/gpu_driver.h"
+#define PORT_GRAPHICS_DRIVER native_gpu_driver::NativeGpuDriver
+#endif
 #include "pc_game_info.h"
 #include "pc_settings.h"
 #include "script_input.h"
@@ -30,7 +35,7 @@ class NativeModule final : public rex::IModule, public rex::IDriverModule {
   std::span<const rex::DriverRegistration> GetDrivers() const override {
     static const rex::DriverRegistration drivers[] = {
       {rex::DriverType::kGraphics, "native", rex::GraphicsFamily::kXenos,
-       []() -> std::unique_ptr<rex::IDriver> { return std::make_unique<native_gpu_driver::NativeGpuDriver>(); }},
+       []() -> std::unique_ptr<rex::IDriver> { return std::make_unique<PORT_GRAPHICS_DRIVER>(); }},
       {rex::DriverType::kInput, "script", rex::GraphicsFamily::kNone,
        []() -> std::unique_ptr<rex::IDriver> {
          const char* path = std::getenv(PORT_SCRIPT_INPUT_ENV);

@@ -244,7 +244,7 @@ class Translator {
       const auto& cf = cfs_[i];
       auto op = cf.GetOpcode();
       if (op == ControlFlowOpcode::kAlloc || op == ControlFlowOpcode::kNop ||
-          op == ControlFlowOpcode::kMarkVsFetchDone)
+          op == ControlFlowOpcode::kMarkVSFetchDone)
         continue;
       if (!ucode::IsControlFlowOpcodeExec(op)) continue;
       std::string cond = CfCondition(cf);
@@ -830,13 +830,13 @@ class Translator {
     int binding = VfetchBinding(fetch_index);
     w.line("{");
     ++w.indent;
-    std::string src = Temp(full.src(), full.IsSrcRelative());
+    std::string src = Temp(full.GetSrcReg(), full.IsSrcRelative());
     char sc = kComp[full.GetSrcSwizzle() & 3];
     if (full.IsIndexRounded())
       w.line(Fmt("int vidx = (int)floor(%s.%c + 0.5);", src.c_str(), sc));
     else
       w.line(Fmt("int vidx = (int)floor(%s.%c);", src.c_str(), sc));
-    w.line(Fmt("uint vaddr = (uint)(vidx * %u + %d) * 4u;", full.stride(), v.offset()));
+    w.line(Fmt("uint vaddr = (uint)(vidx * %u + %d) * 4u;", full.GetStride(), v.GetOffset()));
 #if PORT_GAME == PORT_GAME_COPA2014
     {
       uint32_t words = 1;
@@ -852,8 +852,8 @@ class Translator {
       }
       result_.vfetch_stride.resize(result_.vfetch_slots.size(), 0);
       result_.vfetch_end.resize(result_.vfetch_slots.size(), 0);
-      result_.vfetch_stride[binding] = full.stride();
-      result_.vfetch_end[binding] = std::max(result_.vfetch_end[binding], uint32_t(int32_t(v.offset())) + words);
+      result_.vfetch_stride[binding] = full.GetStride();
+      result_.vfetch_end[binding] = std::max(result_.vfetch_end[binding], uint32_t(int32_t(v.GetOffset())) + words);
     }
 #else /* street4 wc2010 */
 #endif /* PORT_GAME */
@@ -948,7 +948,7 @@ class Translator {
     }
     w.line("float4 vf = " + val + ";");
     if (v.GetExpAdjust() != 0) w.line(Fmt("vf *= %s;", FloatLiteral(std::ldexp(1.0f, v.GetExpAdjust())).c_str()));
-    EmitFetchDest(w, v.dest(), v.IsDestRelative(), v.GetDestSwizzle(), "vf");
+    EmitFetchDest(w, v.GetDest(), v.IsDestRelative(), v.GetDestSwizzle(), "vf");
     --w.indent;
     w.line("}");
   }
@@ -972,7 +972,7 @@ class Translator {
   void EmitTextureFetch(Writer& w, const ucode::TextureFetchInstruction& t) {
     using ucode::FetchOpcode;
     uint32_t slot = t.GetFetchConstantIndex();
-    std::string src = Temp(t.src(), t.IsSrcRelative());
+    std::string src = Temp(t.GetSrcReg(), t.IsSrcRelative());
     uint32_t sw = t.GetSrcSwizzle();
     std::string coord =
         Fmt("float3(%s.%c, %s.%c, %s.%c)", src.c_str(), kComp[sw & 3], src.c_str(),
@@ -980,7 +980,7 @@ class Translator {
     w.line("{");
     ++w.indent;
     w.line("float3 tc = " + coord + ";");
-    auto dim = t.dimension();
+    auto dim = t.GetDimension();
     TextureDimension td = TextureDimension::k2D;
     switch (dim) {
       case xenos::FetchOpDimension::k1D: td = TextureDimension::k1D; break;
@@ -1031,7 +1031,7 @@ class Translator {
                        make_sample(Fmt("tex%uv", slot), "tc").c_str(), sample.c_str());
         }
         w.line(Fmt("float4 tf = ApplyTexSwizzle(%s, %uu);", sample.c_str(), slot));
-        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
+        EmitFetchDest(w, t.GetDest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kGetTextureWeights: {
@@ -1039,7 +1039,7 @@ class Translator {
         if (t.HasUnnormalizedCoordinates())
           w.line(Fmt("tc /= max(sys_tex_size[%u].xyz, 1.0);", slot));
         w.line(Fmt("float4 tf = float4(frac(tc * sys_tex_size[%u].xyz - 0.5), 0.0);", slot));
-        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
+        EmitFetchDest(w, t.GetDest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kGetTextureComputedLOD: {
@@ -1050,7 +1050,7 @@ class Translator {
                      tex.c_str(), slot));
         else
           w.line("float4 tf = 0.0;");
-        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
+        EmitFetchDest(w, t.GetDest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kGetTextureGradients: {
@@ -1058,7 +1058,7 @@ class Translator {
           w.line("float4 tf = float4(ddx(tc.x), ddy(tc.x), ddx(tc.y), ddy(tc.y));");
         else
           w.line("float4 tf = 0.0;");
-        EmitFetchDest(w, t.dest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
+        EmitFetchDest(w, t.GetDest(), t.IsDestRelative(), t.GetDestSwizzle(), "tf");
         break;
       }
       case FetchOpcode::kSetTextureLOD:

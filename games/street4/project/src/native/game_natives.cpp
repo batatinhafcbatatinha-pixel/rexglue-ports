@@ -20,7 +20,7 @@
 #include <time.h>
 #endif
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 namespace street4 {
 namespace natives {

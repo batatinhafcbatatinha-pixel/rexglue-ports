@@ -1,9 +1,7 @@
-# fifastreet4 - ReXGlue Recompiled Project
-#
-# SDK boilerplate lives in generated/rexglue.cmake.
+# ReXGlue port (SDK 0.12): the executable (app, settings) and the game module, a DLL with the D3D hooks.
 
 cmake_minimum_required(VERSION 3.25)
-project(fifastreet4 LANGUAGES CXX)
+project(game LANGUAGES CXX)
 # Native layers shared by the ports (../../../shared).
 set(PORTS_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared" CACHE PATH
     "Native layers shared by the ports (tools/build_local.py passes it when it builds a copy of project/)")
@@ -19,36 +17,48 @@ set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
 include_directories(${PORT_INPUT_DIR})
 set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.12 REQUIRED)
+rexglue_project(port OUTPUT_DIR generated/default)
 
 # Launcher: native graphics system (no GPU plugin) and PC options.
-set(FIFASTREET4_SOURCES
+set(PORT_SOURCES
     src/main.cpp
     ${PORTS_SHARED}/src/pc_settings.cpp
+    ${PORTS_SHARED}/src/io_compat.cpp
     src/pc_theme.cpp
     ${PORTS_SHARED}/src/pc_font.cpp
 )
 
 if(WIN32)
-    add_executable(fifastreet4 WIN32 ${FIFASTREET4_SOURCES})
+    add_executable(game WIN32 ${PORT_SOURCES})
 else()
-    add_executable(fifastreet4 ${FIFASTREET4_SOURCES})
+    add_executable(game ${PORT_SOURCES})
 endif()
-target_include_directories(fifastreet4 PRIVATE src)
+target_include_directories(game PRIVATE src)
 
 # No GPU_PLUGINS: the Xenos emulation plugin is intentionally not staged.
-rexglue_setup_target(fifastreet4)
+rexglue_setup_target(game)
+
+# Static libavcodec/libavutil (XMA) and libmspack (the menu font's LZX archive) from the SDK 0.10.1 package
+# (tools/build_local.py, kit.json "ffmpeg_libs"); SDK 0.12 keeps its own FFmpeg inside rexkernel.
+set(FFMPEG_LIB_DIR "" CACHE PATH "Folder with the static libavcodec, libavutil and libmspack")
+if(WIN32)
+    set(PORT_MSPACK_LIB "${FFMPEG_LIB_DIR}/mspack.lib")
+else()
+    set(PORT_MSPACK_LIB "${FFMPEG_LIB_DIR}/libmspack.a")
+endif()
+target_link_libraries(game PRIVATE "${PORT_MSPACK_LIB}")
 
 # Hand-written native versions of game functions are not published: they live in the git-ignored
 # src/native/local/game_natives.cpp, which replaces the published src/native/game_natives.cpp when it exists.
-set(FIFASTREET4_GAME_NATIVES src/native/game_natives.cpp)
+set(PORT_GAME_NATIVES src/native/game_natives.cpp)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/native/local/game_natives.cpp")
-  set(FIFASTREET4_GAME_NATIVES src/native/local/game_natives.cpp)
+  set(PORT_GAME_NATIVES src/native/local/game_natives.cpp)
 endif()
 
 # Hooks on functions of the game module must be compiled into that module.
-if(TARGET fifastreet4_fifadllzf_xex)
-    target_sources(fifastreet4_fifadllzf_xex PRIVATE
+if(TARGET port_fifadllzf_xex)
+    target_sources(port_fifadllzf_xex PRIVATE
         src/kernel_extra.cpp
         src/menu_hooks.cpp
         ${PORTS_SHARED}/src/native/d3d_hooks.cpp
@@ -58,27 +68,23 @@ if(TARGET fifastreet4_fifadllzf_xex)
         ${PORTS_SHARED}/src/native/native_audio.cpp
         ${PORT_INPUT_DIR}/port_input.c
         ${PORTS_SHARED}/src/native/game_log.cpp
-        ${FIFASTREET4_GAME_NATIVES}
+        ${PORT_GAME_NATIVES}
         ${PORTS_SHARED}/src/pc_settings.cpp
         src/pc_theme.cpp
         ${PORTS_SHARED}/src/pc_font.cpp
     )
-    target_include_directories(fifastreet4_fifadllzf_xex PRIVATE src src/native)
-    # XMA decoding with the SDK's prebuilt libavcodec (Xenia FFmpeg fork); headers from
-    # the matching commit in third_party/ffmpeg.
+    target_include_directories(port_fifadllzf_xex PRIVATE src src/native)
+    # XMA decoding: static libavcodec/libavutil from the SDK 0.10.1 package (tools/build_local.py, kit.json
+    # "ffmpeg_libs"); headers from the matching commit in third_party/ffmpeg.
+    target_include_directories(port_fifadllzf_xex PRIVATE ../third_party/ffmpeg)
     if(WIN32)
-        target_include_directories(fifastreet4_fifadllzf_xex PRIVATE ../third_party/ffmpeg)
-        find_library(STREET4_AVCODEC NAMES libavcodecrd libavcodec PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-        find_library(STREET4_AVUTIL NAMES libavutilrd libavutil PATHS ${CMAKE_PREFIX_PATH}/lib NO_DEFAULT_PATH)
-        target_link_libraries(fifastreet4_fifadllzf_xex PRIVATE ${STREET4_AVCODEC} ${STREET4_AVUTIL})
+        target_link_libraries(port_fifadllzf_xex PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" bcrypt)
     else()
-        # The same Xenia FFmpeg fork as on Windows (the system FFmpeg has no XMA decoder).
-        target_include_directories(fifastreet4_fifadllzf_xex PRIVATE ../third_party/ffmpeg)
-        find_package(SDL3 REQUIRED CONFIG)
-        target_link_libraries(fifastreet4_fifadllzf_xex PRIVATE rex::libavcodec rex::libavutil SDL3::SDL3)
+        target_link_libraries(port_fifadllzf_xex PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a")
     endif()
+    target_link_libraries(port_fifadllzf_xex PRIVATE "${PORT_MSPACK_LIB}" SDL3::SDL3-shared)
     if(WIN32)
-        target_link_libraries(fifastreet4_fifadllzf_xex PRIVATE d3d11 dxgi xaudio2 ole32 bcrypt)
+        target_link_libraries(port_fifadllzf_xex PRIVATE d3d11 dxgi xaudio2 ole32 bcrypt)
     endif()
 endif()
 
@@ -90,13 +96,10 @@ if(WIN32)
     target_compile_definitions(street4_shader_test PRIVATE NOMINMAX)
 endif()
 
-# Launcher dispatch table relocation (see src/street4_layout.h): appended to the
-# recompiled launcher's precompiled header so it is processed after the generated one.
-if(TARGET fifastreet4_recomp)
-    target_precompile_headers(fifastreet4_recomp PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/street4_layout.h")
-endif()
-if(TARGET fifastreet4_fifadllzf_xex)
-    target_precompile_headers(fifastreet4_fifadllzf_xex PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/street4_dll_dispatch.h")
+# Null indirect calls of the game module are skipped (shared/src/native/null_indirect_call.h), appended to
+# its precompiled header after the generated one.
+if(TARGET port_fifadllzf_xex)
+    target_precompile_headers(port_fifadllzf_xex PRIVATE "${PORTS_SHARED}/src/native/null_indirect_call.h")
 endif()
 
 # Vulkan option of the settings menu: DXVK's d3d11.dll/dxgi.dll in vulkan\ next to the
@@ -104,21 +107,21 @@ endif()
 set(DXVK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/dxvk-3.1.1" CACHE PATH
     "DXVK release for Windows (x64/d3d11.dll, x64/dxgi.dll, LICENSE)")
 if(WIN32 AND EXISTS "${DXVK_DIR}/x64/d3d11.dll")
-    add_custom_command(TARGET fifastreet4 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:fifastreet4>/vulkan"
+    add_custom_command(TARGET game POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:game>/vulkan"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/x64/d3d11.dll" "${DXVK_DIR}/x64/dxgi.dll"
-                "$<TARGET_FILE_DIR:fifastreet4>/vulkan/")
+                "$<TARGET_FILE_DIR:game>/vulkan/")
     if(EXISTS "${DXVK_DIR}/LICENSE")
-        add_custom_command(TARGET fifastreet4 POST_BUILD
+        add_custom_command(TARGET game POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/LICENSE"
-                    "$<TARGET_FILE_DIR:fifastreet4>/vulkan/LICENSE.dxvk.txt")
+                    "$<TARGET_FILE_DIR:game>/vulkan/LICENSE.dxvk.txt")
     endif()
 endif()
 
 # Native HLSL compiler for Linux (no Windows compiler DLL).
 include(${PORTS_SHARED}/src/platform/native_shader_compiler.cmake)
 if(TARGET native_shader_compiler)
-    foreach(_native_target IN ITEMS fifastreet4 fifastreet4_fifadllzf_xex)
+    foreach(_native_target IN ITEMS game port_fifadllzf_xex)
         if(TARGET ${_native_target})
             target_link_libraries(${_native_target} PRIVATE native_shader_compiler)
         endif()

@@ -4,7 +4,7 @@
 // source range is rewritten there, padded with spaces to the same length so nothing else moves.
 #include <cstring>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 #include "native/guest_device.h"
 #include "pc_settings.h"
 

@@ -41,21 +41,16 @@
 #include <thread>
 #include <vector>
 
-#include <rex/cvar.h>
 #include <rex/logging/log_category.h>
-#include <rex/runtime.h>
-#include <rex/system/kernel_state.h>
-#if PORT_GAME == PORT_GAME_COPA2014
-#include <rex/system/thread_state.h>
-#else /* street4 wc2010 */
-#endif /* PORT_GAME */
-#include <rex/system/xmemory.h>
-#include <rex/ui/window.h>
+#include <rex/ppc/call.h>
+#include <rex/guest.h>
+#include <rex/kernel/title_runtime.h>
 #ifndef _WIN32
 #include <rex/exception_handler.h>
 #endif
 
 #include "renderer.h"
+#include "native_systems.h"
 #if PORT_GAME == PORT_GAME_COPA2014
 #include "post_effects.h"
 #else /* street4 wc2010 */
@@ -670,9 +665,17 @@ class RendererImpl {
 #endif /* PORT_GAME */
   static constexpr uint32_t kWatchPageShift = 12;
   static constexpr uint32_t kWatchPages = 0x20000000u >> kWatchPageShift;
-  rex::memory::Memory* memory_ = nullptr;
+  rex::IPhysicalWriteWatch* memory_ = nullptr;
   std::unique_ptr<std::atomic<uint32_t>[]> write_gen_;
-  void* watch_handle_ = nullptr;
+  // The SDK calls it on the writing thread when the CPU writes a watched page.
+  struct WriteListener final : rex::IPhysicalWriteListener {
+    RendererImpl* self = nullptr;
+    rex::PhysicalRange OnPhysicalWrite(rex::PhysicalRange range, bool exact) override {
+      auto r = OnInvalidate(self, range.address, range.length, exact);
+      return {r.first, r.second};
+    }
+  } write_listener_;
+  rex::ScopeGuard watch_handle_;
   bool write_watch_ = false, write_watch_check_ = false;
   uint64_t watch_misses_ = 0;
   static std::pair<uint32_t, uint32_t> OnInvalidate(void* context, uint32_t start, uint32_t length, bool);
@@ -1012,7 +1015,7 @@ LONG CALLBACK OnDemandFaultHandler(EXCEPTION_POINTERS* e) {
     // Diagnostics: guest null-page reads (intermittent boot crash). Logs the host code address
     // and code addresses found on the stack (symbolize with llvm-symbolizer --obj=copa2014.exe).
     uintptr_t addr = uintptr_t(e->ExceptionRecord->ExceptionInformation[1]);
-    uintptr_t base = uintptr_t(rex::Runtime::instance() ? rex::Runtime::instance()->memory()->virtual_membase() : nullptr);
+    uintptr_t base = uintptr_t(REX_RUNTIME()->GetMembase().GetBase());
     static std::atomic<int> logged{0};
     if (base && addr >= base && addr < base + 0x10000 && logged.fetch_add(1) < 4) {
       HMODULE exe = GetModuleHandleW(nullptr);
@@ -1026,8 +1029,7 @@ LONG CALLBACK OnDemandFaultHandler(EXCEPTION_POINTERS* e) {
       REXLOG_ERROR("copa null-page read guest {:08X}: rip=exe+{:X} stack:{}", uint32_t(addr - base),
                    e->ContextRecord->Rip - lo, frames);
       // Guest call chain from the PPC back chain (each frame: old r1 at 0(r1), LR at old r1 - 8).
-      if (auto* ts = rex::runtime::ThreadState::Get()) {
-        auto* c = ts->context();
+      if (auto* c = rex::ppc::GetBoundThread().ctx) {
         auto be = [&](uint32_t a) {
           uint32_t v;
           std::memcpy(&v, reinterpret_cast<const uint8_t*>(base) + a, 4);
@@ -1063,10 +1065,11 @@ bool OnDemandFaultLinux(rex::arch::Exception* ex, void*) {
 bool RendererImpl::EnsureDevice() {
   if (device_) return EnsureSwapChain();
   if (device_failed_) return false;
-  auto* runtime = rex::Runtime::instance();
-  if (!runtime) return false;
-  membase_ = runtime->memory()->virtual_membase();
-  physbase_ = runtime->memory()->physical_membase();
+  auto* gfx = native_d3d::GraphicsDriver::Get();
+  if (!gfx || !gfx->write_watch() || !gfx->physical_base()) return false;
+  membase_ = REX_RUNTIME()->GetMembase().GetBase();
+  // Not one of the CPU views: on-demand stores write here while those views are still protected.
+  physbase_ = gfx->physical_base();
 #if PORT_GAME == PORT_GAME_COPA2014
   // COPA_NO_WRITE_WATCH=1: compare the bytes of every cached texture / vertex buffer each
   // frame as before. COPA_WRITE_WATCH_CHECK=1: compare anyway and log watch misses.
@@ -1080,11 +1083,12 @@ bool RendererImpl::EnsureDevice() {
   // frame as before. STREET4_WRITE_WATCH_CHECK=1: compare anyway and log watch misses.
   if (!std::getenv("STREET4_NO_WRITE_WATCH")) {
 #endif /* PORT_GAME */
-    memory_ = runtime->memory();
+    memory_ = gfx->write_watch();
     write_gen_ = std::make_unique<std::atomic<uint32_t>[]>(kWatchPages);
     for (uint32_t p = 0; p < kWatchPages; ++p) write_gen_[p].store(1, std::memory_order_relaxed);
-    watch_handle_ = memory_->RegisterPhysicalMemoryInvalidationCallback(&RendererImpl::OnInvalidate, this);
-    write_watch_ = watch_handle_ != nullptr;
+    write_listener_.self = this;
+    watch_handle_ = memory_->AddWriteListener(write_listener_);
+    write_watch_ = true;
 #if PORT_GAME == PORT_GAME_COPA2014
     write_watch_check_ = std::getenv("COPA_WRITE_WATCH_CHECK") != nullptr;
 #elif PORT_GAME == PORT_GAME_WC2010
@@ -1093,8 +1097,7 @@ bool RendererImpl::EnsureDevice() {
     write_watch_check_ = std::getenv("STREET4_WRITE_WATCH_CHECK") != nullptr;
 #endif /* PORT_GAME */
   }
-  if (auto* window = runtime->display_window())
-    hwnd_ = static_cast<HWND>(native_host::WindowHandle(window));
+  hwnd_ = static_cast<HWND>(native_host::WindowHandle(REX_INTERFACE(rex::ui::IUISystem)));
   if (!hwnd_) return false;
 
   UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
@@ -1166,8 +1169,8 @@ bool RendererImpl::EnsureDevice() {
     device_failed_ = true;
     return false;
   }
-  cache_dir_ = runtime->cache_root().empty() ? std::filesystem::path("cache")
-                                             : runtime->cache_root();
+  // Beside the executable, as the other ports keep their shader caches.
+  cache_dir_ = native_host::ExecutableDirectory() / "cache";
 #if PORT_GAME == PORT_GAME_COPA2014
   cache_dir_ /= "copa_shaders";
 #elif PORT_GAME == PORT_GAME_WC2010
@@ -1954,7 +1957,7 @@ bool RendererImpl::ValidateWatched(WriteWatchState& w, uint32_t address, uint32_
     return true;
   }
   const bool arm = write_watch_ && size && !w.armed && w.quiet + 1 >= w.need;
-  if (arm) memory_->EnablePhysicalMemoryAccessCallbacks(address & 0x1FFFFFFF, size, true, false);
+  if (arm) memory_->WatchPhysicalWrites({address & 0x1FFFFFFF, size});
   const uint64_t gen = arm ? WriteGen(address, size) : 0;
   const bool changed = changed_fn();
   if (changed) {
