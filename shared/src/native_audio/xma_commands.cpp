@@ -10,6 +10,7 @@
 
 #include <rex/logging/log_category.h>
 #include <rex/kernel/heap.h>
+#include <rex/ppc/mmio.h>
 
 namespace m3audio {
 namespace {
@@ -22,7 +23,7 @@ std::atomic<uint32_t> next_context{0}, lock_control{0};
 std::array<std::atomic<uint32_t>, 30> command_latches{};
 std::atomic<bool> unknown_read{false}, unknown_write{false};
 
-uint32_t Read(void*, void*, uint32_t address) {
+uint32_t Read(void*, uint32_t address) {
   const uint32_t reg = (address & 0xFFFF) / 4;
   uint32_t value = 0;
   auto& engine = XmaEngine::Get();
@@ -41,7 +42,7 @@ uint32_t Read(void*, void*, uint32_t address) {
   return native_host::ByteSwap32(value);
 }
 
-void Write(void*, void*, uint32_t address, uint32_t bus_value) {
+void Write(void*, uint32_t address, uint32_t bus_value) {
   const uint32_t reg = (address & 0xFFFF) / 4;
   const uint32_t value = native_host::ByteSwap32(bus_value);
   auto& engine = XmaEngine::Get();
@@ -78,7 +79,11 @@ bool InstallXmaCommands(rex::kernel::GuestAddressSpace* memory) {
   unknown_write = false;
   // Native callbacks and engine are process-lifetime objects. Shutdown stops
   // the engine; later command accesses are ignored while !ready().
-  return memory->AddVirtualMappedRange(0x7FEA0000, 0xFFFF0000, 0x0000FFFF,
-                                       nullptr, Read, Write);
+  // SDK 0.12 routes the APU register block (0x7FEA0000) to one recipient; its own XMA decoder attaches
+  // when the kernel starts, and this later attach takes the block over for the title.
+  (void)memory;
+  static int recipient;
+  rex::ppc::AttachMMIO(rex::ppc::MMIOBlock::kAPU, {&recipient, Read, Write});
+  return true;
 }
 }

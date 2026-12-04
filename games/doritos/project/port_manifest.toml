@@ -1,13 +1,13 @@
-# ReXGlue manifest for Doritos Crash Course (Xbox 360 XBLA).
+# ReXGlue manifest of this port (Xbox 360 XBLA).
 # The original XEX is intentionally kept outside this repository.
 
 [project]
-name = "doritoscrashcourse"
-sdk_version = "0.10.0"
-game_root = "D:\\CodexBuilds\\doritos\\game_files"
+name = "port"
+sdk_version = "0.12.0"
+game_root = "@GAME_FILES@"
 
 [entrypoint]
-file_path = "D:\\CodexBuilds\\doritos\\game_files\\default.xex"
+file_path = "@GAME_FILES@/default.xex"
 out_directory_path = "generated/default"
 includes = ["doritos_config.toml"]
 

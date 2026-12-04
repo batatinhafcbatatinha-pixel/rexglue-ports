@@ -11,9 +11,11 @@
 #include <string>
 #include <thread>
 
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
+#include <rex/result.h>
+namespace rex { class SettingsRegistry; }
 
 namespace doritos {
 
@@ -43,9 +45,7 @@ void StartPeekThread() {
       std::ifstream in(req);
       std::ofstream out(d / "peek_out.txt", std::ios::app);
       REXLOG_INFO("peek: request");
-      auto* ks = rex::system::kernel_state();
-      REXLOG_INFO("peek: kernel_state {}", (void*)ks);
-      uint8_t* mem = ks ? ks->memory()->virtual_membase() : nullptr;
+      uint8_t* mem = REX_RUNTIME() ? REX_RUNTIME()->GetMembase().GetBase() : nullptr;
       std::string line;
       while (mem && std::getline(in, line)) {
         if (line.empty() || line[0] == '#') continue;
@@ -103,3 +103,9 @@ void StartPeekThread() {
 }
 
 }  // namespace doritos
+
+// Called from the app's OnConfigure (port_app.h).
+rex::Result<void> StartDebugPeek(rex::SettingsRegistry&) {
+  doritos::StartPeekThread();
+  return rex::Ok();
+}

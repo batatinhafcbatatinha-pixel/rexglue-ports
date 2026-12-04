@@ -56,4 +56,26 @@ inline void CallSdk(const char* name, PPCContext& ctx, uint8_t* base) {
   if (SdkBody body = SdkExport(name)) body(ctx, base);
 }
 
+// Completes an XOVERLAPPED at once (SDK 0.12 keeps its own helper private): extended error and length
+// first, then the result, then its event is signaled. A completion routine is not queued.
+inline void CompleteOverlapped(PPCContext& ctx, uint8_t* base, uint32_t overlapped, uint32_t result,
+                               uint32_t length = 0) {
+  if (!overlapped) return;
+  auto store = [&](uint32_t offset, uint32_t value) {
+    value = (value >> 24) | ((value >> 8) & 0xFF00u) | ((value << 8) & 0xFF0000u) | (value << 24);
+    *reinterpret_cast<volatile uint32_t*>(base + overlapped + offset) = value;
+  };
+  store(24, 0);      // extended_error
+  store(4, length);  // length
+  store(0, result);  // result
+  const uint8_t* e = base + overlapped + 12;
+  const uint32_t event = (uint32_t(e[0]) << 24) | (uint32_t(e[1]) << 16) | (uint32_t(e[2]) << 8) | e[3];
+  if (event) {
+    PPCContext call = ctx;
+    call.r3.u64 = event;
+    call.r4.u64 = 0;
+    CallSdk("NtSetEvent", call, base);
+  }
+}
+
 }  // namespace pcsdk

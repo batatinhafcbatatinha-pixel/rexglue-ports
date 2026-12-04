@@ -1,7 +1,7 @@
 // Doritos Crash Course — game-specific import overrides.
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 
-#include "generated/default/doritoscrashcourse_init.h"
+#include "generated/default/port_init.h"
 
 // Xbox Live Vision camera (xam XUsbcam*): the SDK does not implement them and a PC has no such
 // device. Report "device not connected" (X_ERROR_DEVICE_NOT_CONNECTED = 0x48F), as Xenia does.

@@ -12,12 +12,13 @@
 
 #include <windows.h>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
 
-#include "generated/default/doritoscrashcourse_init.h"
+#include "generated/default/port_init.h"
+#include "sdk_export.h"
 
 namespace {
 
@@ -67,13 +68,13 @@ const Blob& GetBlob() {
   return blob;
 }
 
-void Complete(uint32_t overlapped) {
-  if (overlapped) rex::system::kernel_state()->CompleteOverlappedImmediate(overlapped, 0);
+void Complete(PPCContext& ctx, uint8_t* base, uint32_t overlapped) {
+  pcsdk::CompleteOverlapped(ctx, base, overlapped, 0);
 }
 
 // Guest address -> host pointer through the SDK (0xE0000000+ physical views are not base + address).
 inline uint8_t* Host(uint32_t a) {
-  return rex::system::kernel_state()->memory()->TranslateVirtual<uint8_t*>(a);
+  return static_cast<rex::kernel::GuestAddressSpace*>(&REX_RUNTIME()->GetGuestHeap())->TranslateVirtual<uint8_t*>(a);
 }
 inline void Store32(uint8_t*, uint32_t a, uint32_t v) {
   v = _byteswap_ulong(v);
@@ -114,7 +115,7 @@ REX_HOOK_RAW(__imp__XamAvatarShutdown) {
 REX_HOOK_RAW(__imp__XamAvatarGetManifestLocalUser) {
   (void)base;
   REXLOG_INFO("avatar: GetManifestLocalUser(user {}, buf {:#x}, ovl {:#x})", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32);
-  Complete(ctx.r5.u32);
+  Complete(ctx, base, ctx.r5.u32);
   ctx.r3.u64 = 0;
 }
 
@@ -122,7 +123,7 @@ REX_HOOK_RAW(__imp__XamAvatarGetManifestLocalUser) {
 REX_HOOK_RAW(__imp__XamAvatarGetMetadataRandom) {
   (void)base;
   REXLOG_INFO("avatar: GetMetadataRandom({}, {}, {:#x}, ovl {:#x})", ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32);
-  Complete(ctx.r6.u32);
+  Complete(ctx, base, ctx.r6.u32);
   ctx.r3.u64 = 0;
 }
 
@@ -135,7 +136,7 @@ REX_HOOK_RAW(__imp__XamAvatarGetMetadataSignedOutProfileCount) {
 // XamAvatarGetMetadataSignedOutProfile(index, metadata*, overlapped*)
 REX_HOOK_RAW(__imp__XamAvatarGetMetadataSignedOutProfile) {
   (void)base;
-  Complete(ctx.r5.u32);
+  Complete(ctx, base, ctx.r5.u32);
   ctx.r3.u64 = 0;
 }
 
@@ -169,7 +170,7 @@ REX_HOOK_RAW(__imp__XamAvatarGetAssets) {
     uint32_t target = (r & 0x80000000) ? gpu : main;
     Store32(base, main + at, Load32(base, main + at) + target);
   }
-  Complete(ovl);
+  Complete(ctx, base, ovl);
   ctx.r3.u64 = 0;
 }
 

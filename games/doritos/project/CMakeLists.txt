@@ -1,5 +1,9 @@
+# game - ReXGlue Recompiled Project
+#
+# SDK boilerplate lives in generated/rexglue.cmake.
+
 cmake_minimum_required(VERSION 3.25)
-project(doritoscrashcourse LANGUAGES CXX)
+project(game LANGUAGES CXX)
 # Native layers shared by the ports (../../../shared).
 set(PORTS_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared" CACHE PATH
     "Native layers shared by the ports (tools/build_local.py passes it when it builds a copy of project/)")
@@ -15,73 +19,106 @@ set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
 include_directories(${PORT_INPUT_DIR})
 set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.12 REQUIRED)
+rexglue_project(port OUTPUT_DIR generated/default)
 
-add_executable(doritoscrashcourse WIN32
+# Sources
+set(PORT_SOURCES
     src/main.cpp
     src/hooks.cpp
     src/debug_peek.cpp
     src/avatar_xam.cpp
+    ${PORTS_SHARED}/src/native_gpu/gpu_hooks.cpp
     ${PORTS_SHARED}/src/native_audio/audio_exports.cpp
     ${PORTS_SHARED}/src/native_audio/audio_system.cpp
     ${PORT_INPUT_DIR}/port_input.c
     ${PORTS_SHARED}/src/native_audio/xma_engine.cpp
     ${PORTS_SHARED}/src/native_audio/xma_commands.cpp
-    ${PORTS_SHARED}/src/native_gpu/gpu_hooks.cpp
     ${PORTS_SHARED}/src/pc_settings.cpp
+    ${PORTS_SHARED}/src/io_compat.cpp
     src/pc_theme.cpp
     ${PORTS_SHARED}/src/pc_font.cpp
 )
 
-rexglue_setup_target(doritoscrashcourse)
-# PDB with public symbols (sub_XXXXXXXX names) for crash stacks.
 if(WIN32)
-    target_link_options(doritoscrashcourse PRIVATE -Xlinker /DEBUG)
+    add_executable(game WIN32 ${PORT_SOURCES})
+else()
+    add_executable(game ${PORT_SOURCES})
 endif()
 
-# Native audio (Madagascar 3 port): FFmpeg XMA decoder from the SDK; public headers shared with Battlefield 2.
-target_link_libraries(doritoscrashcourse PRIVATE rex::libavcodec rex::libavutil)
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/include/libavcodec/avcodec.h")
-    target_include_directories(doritoscrashcourse PRIVATE third_party/ffmpeg/include)
+rexglue_setup_target(game)
+# PDB with public symbols (sub_XXXXXXXX names) for crash stacks; no debug info in objects.
+if(WIN32)
+    target_link_options(game PRIVATE -Xlinker /DEBUG)
+endif()
+
+# Host decoder/output; do not instantiate the SDK APU through the app factory.
+# libavcodec/libavutil for the XMA decoder: static libraries from the SDK 0.10.1 package (tools/build_local.py,
+# kit.json "ffmpeg_libs"); SDK 0.12 keeps its own FFmpeg inside rexkernel.
+set(FFMPEG_LIB_DIR "" CACHE PATH "Folder with the static libavcodec and libavutil")
+if(WIN32)
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.lib" "${FFMPEG_LIB_DIR}/libavutil.lib" "${FFMPEG_LIB_DIR}/mspack.lib" bcrypt)
 else()
-    target_include_directories(doritoscrashcourse PRIVATE
+    target_link_libraries(game PRIVATE "${FFMPEG_LIB_DIR}/libavcodec.a" "${FFMPEG_LIB_DIR}/libavutil.a" "${FFMPEG_LIB_DIR}/libmspack.a")
+endif()
+# The native audio output opens its own SDL3 stream (the SDK's SDL3, staged next to the executable).
+target_link_libraries(game PRIVATE SDL3::SDL3-shared)
+# Public headers of the SDK's FFmpeg build (LGPL 2.1): tools/build_local.py puts them in third_party/ffmpeg.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/ffmpeg/include/libavcodec/avcodec.h")
+    target_include_directories(game PRIVATE third_party/ffmpeg/include)
+else()
+    target_include_directories(game PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../../battlefield2/project/third_party/ffmpeg/include")
 endif()
 
-# Native D3D11 renderer (Madagascar 3's, hooks matched in ${PORTS_SHARED}/src/native_gpu/gpu_hooks.cpp).
-add_library(doritos_native_shaders STATIC ${PORTS_SHARED}/src/native_gpu/xenos_hlsl.cpp)
-target_include_directories(doritos_native_shaders PUBLIC src/native_gpu)
-add_library(doritos_native_gpu STATIC ${PORTS_SHARED}/src/native_gpu/renderer.cpp ${PORTS_SHARED}/src/native_gpu/textures.cpp)
-target_include_directories(doritos_native_gpu PRIVATE src/native_gpu)
-target_link_libraries(doritos_native_gpu PUBLIC doritos_native_shaders rex::runtime rex::xxhash)
+# Offline native shader generation is independent of the Xenos GPU plugin.
+# Draw/resource hooks remain to be recovered before replacing that plugin.
+add_library(port_native_shaders STATIC ${PORTS_SHARED}/src/native_gpu/xenos_hlsl.cpp)
+target_include_directories(port_native_shaders PUBLIC src/native_gpu)
+add_library(port_native_gpu STATIC
+    ${PORTS_SHARED}/src/native_gpu/renderer.cpp
+    ${PORTS_SHARED}/src/native_gpu/textures.cpp)
+target_include_directories(port_native_gpu PRIVATE src/native_gpu)
+target_link_libraries(port_native_gpu PUBLIC port_native_shaders
+    rex::sdk)
 if(WIN32)
-    target_link_libraries(doritos_native_gpu PUBLIC d3d11 dxgi d3dcompiler winmm)
+    target_link_libraries(port_native_gpu PUBLIC d3d11 dxgi d3dcompiler winmm)
 endif()
-target_link_libraries(doritoscrashcourse PRIVATE doritos_native_gpu)
+target_link_libraries(game PRIVATE port_native_gpu)
+if(WIN32)
+    add_executable(port_shaderc ${PORTS_SHARED}/src/native_gpu/shaderc.cpp)
+    target_link_libraries(port_shaderc PRIVATE port_native_shaders d3dcompiler)
+endif()
 
-# Settings menu font files.
-add_custom_command(TARGET doritoscrashcourse POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:doritoscrashcourse>/fonts"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/fonts"
-            "$<TARGET_FILE_DIR:doritoscrashcourse>/fonts")
+# The settings menu's face: PT Sans (ParaType Free Font License / OFL), as the game uses.
+add_custom_command(TARGET game POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:game>/fonts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/fonts/PT_Sans-Web-Bold.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/fonts/PT_Sans-Web-Regular.ttf" "${CMAKE_CURRENT_SOURCE_DIR}/fonts/OFL.txt"
+            "$<TARGET_FILE_DIR:game>/fonts/")
 
-# Vulkan option: DXVK next to the executable in vulkan\.
-set(DXVK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/dxvk-3.1.1" CACHE PATH "DXVK release for Windows")
+# Vulkan option of the settings menu: DXVK's d3d11.dll/dxgi.dll in vulkan\ next to the
+# executable (pc_settings.cpp loads them by full path when "API grafica" is Vulkan).
+set(DXVK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/dxvk-3.1.1" CACHE PATH
+    "DXVK release for Windows (x64/d3d11.dll, x64/dxgi.dll, LICENSE)")
 if(WIN32 AND EXISTS "${DXVK_DIR}/x64/d3d11.dll")
-    add_custom_command(TARGET doritoscrashcourse POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:doritoscrashcourse>/vulkan"
+    add_custom_command(TARGET game POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:game>/vulkan"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/x64/d3d11.dll" "${DXVK_DIR}/x64/dxgi.dll"
-                "$<TARGET_FILE_DIR:doritoscrashcourse>/vulkan/")
+                "$<TARGET_FILE_DIR:game>/vulkan/")
+    if(EXISTS "${DXVK_DIR}/LICENSE")
+        add_custom_command(TARGET game POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/LICENSE"
+                    "$<TARGET_FILE_DIR:game>/vulkan/LICENSE.dxvk.txt")
+    endif()
 endif()
 
-if(NOT WIN32)
-    get_property(_profile_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
-    include(${PORTS_SHARED}/src/platform/native_shader_compiler.cmake)
-    foreach(_profile_target IN LISTS _profile_targets)
-        get_target_property(_profile_type ${_profile_target} TYPE)
-        if(_profile_type STREQUAL "EXECUTABLE" OR _profile_type STREQUAL "STATIC_LIBRARY"
-           OR _profile_type STREQUAL "SHARED_LIBRARY" OR _profile_type STREQUAL "OBJECT_LIBRARY")
-            target_link_libraries(${_profile_target} PRIVATE native_shader_compiler)
+# Native HLSL compiler for Linux (no Windows compiler DLL).
+include(${PORTS_SHARED}/src/platform/native_shader_compiler.cmake)
+if(TARGET native_shader_compiler)
+    foreach(_native_target IN ITEMS game port_native_gpu)
+        if(TARGET ${_native_target})
+            target_link_libraries(${_native_target} PRIVATE native_shader_compiler)
         endif()
     endforeach()
 endif()

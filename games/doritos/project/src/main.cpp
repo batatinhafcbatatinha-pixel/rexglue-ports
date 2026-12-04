@@ -1,5 +1,4 @@
-#include "generated/default/doritoscrashcourse_init.h"
+#include "generated/default/port_init.h"
+#include "port_app.h"
 
-#include "doritos_app.h"
-
-REX_DEFINE_APP(doritoscrashcourse, DoritosCrashCourseApp::Create)
+REX_TITLE_APP(PortApp)
