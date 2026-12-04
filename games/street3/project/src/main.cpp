@@ -1,7 +1,4 @@
-// fifastreet3 - ReXGlue Recompiled Project
+#include "generated/default/port_init.h"
+#include "port_app.h"
 
-#include "generated/default/fifastreet3_init.h"
-
-#include "fifastreet3_app.h"
-
-REX_DEFINE_APP(fifastreet3, Fifastreet3App::Create)
+REX_TITLE_APP(PortApp)

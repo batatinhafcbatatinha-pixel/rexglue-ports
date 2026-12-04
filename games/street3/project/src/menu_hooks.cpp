@@ -4,7 +4,7 @@
 // BE32(output + 4) after the call). fifastreet3-pc.ini [opcoes] menu_no_jogo=0 keeps the original.
 #include <cstring>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 #include <rex/memory.h>
 
 #include "pc_settings.h"
@@ -75,7 +75,7 @@ REX_HOOK_RAW(sub_821D5640) {
 #include <cstdlib>
 #include <string>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 
 namespace {
 std::atomic<uint32_t> g_game_mode{0};

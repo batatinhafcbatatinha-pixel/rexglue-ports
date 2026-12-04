@@ -19,15 +19,15 @@
 
 #include <SDL3/SDL.h>
 
-#include <rex/logging.h>
+#include <rex/logging/log_category.h>
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #include "pc_settings.h"
 #else /* madagascar3 doritos */
 #endif /* PORT_GAME */
-#include <rex/system/function_dispatcher.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xthread.h>
+#include <rex/ppc/call.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/thread_state.h>
 
 #include "port_input.h"
 #include "xma_engine.h"
@@ -86,7 +86,7 @@ SDL_AudioDeviceID ChosenPlaybackDevice() {
 
 NativeAudioSystem* AudioSystem() { return g_system; }
 
-NativeAudioSystem::NativeAudioSystem(rex::runtime::FunctionDispatcher* dispatcher) : dispatcher_(dispatcher) {
+NativeAudioSystem::NativeAudioSystem(rex::kernel::GuestAddressSpace* memory) : memory_(memory) {
   g_system = this;
 }
 
@@ -95,27 +95,24 @@ NativeAudioSystem::~NativeAudioSystem() {
   if (g_system == this) g_system = nullptr;
 }
 
-X_STATUS NativeAudioSystem::Setup(rex::system::KernelState* kernel_state) {
-  kernel_state_ = kernel_state;
-  if (!XmaEngine::Get().Initialize(dispatcher_->memory())) return X_STATUS_UNSUCCESSFUL;
+rex::Result<void> NativeAudioSystem::Setup(rex::IGuestInterrupts& interrupts) {
+  if (!XmaEngine::Get().Initialize(memory_)) return rex::Err(rex::ErrorCategory::kAudio, "Native XMA initialization failed");
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
-  if (!InstallXmaCommands(dispatcher_->memory())) {
+  if (!InstallXmaCommands(memory_)) {
     XmaEngine::Get().Shutdown();
-    return X_STATUS_UNSUCCESSFUL;
+    return rex::Err(rex::ErrorCategory::kAudio, "Native XMA initialization failed");
   }
 #endif /* PORT_GAME */
   if (!OpenDevice()) REXLOG_WARN("[native-audio] no audio device; frames will be discarded");
   running_ = true;
-  worker_ = rex::system::object_ref<rex::system::XHostThread>(
-      new rex::system::XHostThread(kernel_state, 128 * 1024, 0, [this]() {
-        WorkerMain();
-        return 0;
-      }));
-  worker_->set_name("Native Audio");
-  worker_->Create();
+  REX_TRY(worker, interrupts.StartHostThread("Native Audio", [this](std::stop_token stop) {
+    std::stop_callback on_stop(stop, [this] { running_ = false; wake_.notify_all(); });
+    WorkerMain();
+  }));
+  worker_ = std::move(worker);
   REXLOG_INFO("[native-audio] native audio ready ({} output channels, no APU emulation)", device_channels_);
-  return X_STATUS_SUCCESS;
+  return rex::Ok();
 }
 
 bool NativeAudioSystem::OpenDevice() {
@@ -163,7 +160,7 @@ X_STATUS NativeAudioSystem::RegisterClient(uint32_t callback, uint32_t callback_
     }
   }
   if (index == kMaxClients) return X_STATUS_NO_MEMORY;
-  auto* memory = dispatcher_->memory();
+  auto* memory = memory_;
   Client& c = clients_[index];
   // The driver passes the callback a pointer to the argument, not the argument itself.
   c.callback_arg_ptr = memory->SystemHeapAlloc(4);
@@ -207,12 +204,12 @@ void NativeAudioSystem::UnregisterClient(uint32_t index) {
 #endif /* PORT_GAME */
   if (c.stream) SDL_DestroyAudioStream(c.stream);
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
-  if (c.callback_arg_ptr) dispatcher_->memory()->SystemHeapFree(c.callback_arg_ptr);
+  if (c.callback_arg_ptr) memory_->SystemHeapFree(c.callback_arg_ptr);
   c = Client{};
 #else /* madagascar3 doritos */
   c.stream = nullptr;
   if (!c.pending_callbacks) {
-    if (c.callback_arg_ptr) dispatcher_->memory()->SystemHeapFree(c.callback_arg_ptr);
+    if (c.callback_arg_ptr) memory_->SystemHeapFree(c.callback_arg_ptr);
     c = Client{};
   }
 #endif /* PORT_GAME */
@@ -236,7 +233,7 @@ void NativeAudioSystem::SubmitFrame(uint32_t index, uint32_t samples) {
 #endif /* PORT_GAME */
   if (!stream || !samples) return;
   // Guest frame: 6 channels of 256 big-endian floats each (FL FR FC LFE SL SR), one after another.
-  const uint8_t* in = dispatcher_->memory()->TranslateVirtual(samples);
+  const uint8_t* in = memory_->TranslateVirtual(samples);
   auto ch = [&](uint32_t c, uint32_t i) { return BeFloat(in + (c * kFrameSamples + i) * 4); };
   float out[kFrameSamples * kFrameChannels];
   if (device_channels_ == 6) {
@@ -276,7 +273,7 @@ void NativeAudioSystem::SubmitFrame(uint32_t index, uint32_t samples) {
 }
 
 void NativeAudioSystem::WorkerMain() {
-  auto* thread = rex::system::XThread::GetCurrentThread();
+  auto* thread = rex::kernel::ThreadState::Get();
 #if PORT_GAME == PORT_GAME_STREET3
   // FS3_AUDIO_LOG=1: per-second render driver and XMA counters.
   const char* log_env = std::getenv("FS3_AUDIO_LOG");
@@ -402,19 +399,19 @@ void NativeAudioSystem::WorkerMain() {
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
     for (uint32_t i = 0; i < count && running_; i++) {
       uint64_t args[] = {due[i][1]};
-      dispatcher_->Execute(thread->thread_state(), due[i][0], args, 1);
+      rex::ppc::HostToGuestCall<uint64_t>(rex::ppc::ResolveFunction(due[i][0]), args[0]);
       callbacks++;
 #else /* madagascar3 doritos */
     for (uint32_t i = 0; i < count; i++) {
       if (running_) {
         uint64_t args[] = {due[i][1]};
-        dispatcher_->Execute(thread->thread_state(), due[i][0], args, 1);
+        rex::ppc::HostToGuestCall<uint64_t>(rex::ppc::ResolveFunction(due[i][0]), args[0]);
         callbacks++;
       }
       std::lock_guard guard(lock_);
       Client& c = clients_[due[i][2]];
       if (--c.pending_callbacks == 0 && !c.in_use) {
-        if (c.callback_arg_ptr) dispatcher_->memory()->SystemHeapFree(c.callback_arg_ptr);
+        if (c.callback_arg_ptr) memory_->SystemHeapFree(c.callback_arg_ptr);
         c = Client{};
       }
 #endif /* PORT_GAME */
@@ -434,10 +431,7 @@ void NativeAudioSystem::Shutdown() {
   if (worker_) {
     running_ = false;
     wake_.notify_all();
-    // The worker may be blocked inside a guest callback; don't wait forever for it.
-    uint64_t timeout = uint64_t(-5000000);  // 500 ms, relative
-    if (worker_->Wait(0, 0, 0, &timeout) != 0) worker_->Terminate(0);
-    worker_.reset();
+    worker_ = {};
   }
   {
     std::lock_guard lock(lock_);
@@ -445,7 +439,7 @@ void NativeAudioSystem::Shutdown() {
       if (c.stream) SDL_DestroyAudioStream(c.stream);
 #if PORT_GAME == PORT_GAME_STREET3 || PORT_GAME == PORT_GAME_BF2MC
 #else /* madagascar3 doritos */
-      if (c.callback_arg_ptr) dispatcher_->memory()->SystemHeapFree(c.callback_arg_ptr);
+      if (c.callback_arg_ptr) memory_->SystemHeapFree(c.callback_arg_ptr);
 #endif /* PORT_GAME */
       c = Client{};
     }

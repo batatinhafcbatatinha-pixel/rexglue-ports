@@ -48,8 +48,8 @@
 #else /* street3 madagascar3 doritos */
 #endif /* PORT_GAME */
 
-namespace rex::memory {
-class Memory;
+namespace rex::kernel {
+class GuestAddressSpace;
 }
 
 #if PORT_GAME == PORT_GAME_STREET3
@@ -67,7 +67,7 @@ class XmaEngine {
 
   static XmaEngine& Get();
 
-  bool Initialize(rex::memory::Memory* memory);
+  bool Initialize(rex::kernel::GuestAddressSpace* memory);
   void Shutdown();
   bool ready() const;
 

@@ -9,10 +9,10 @@
 #include <chrono>
 #include <thread>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
-#include "generated/default/fifastreet3_init.h"
+#include "generated/default/port_init.h"
 #include "gfx_system.h"
 #include "renderer.h"
 #include "../pc_settings.h"
@@ -135,7 +135,7 @@ REX_HOOK_RAW(sub_8250A6B0) {
     REXLOG_INFO("[native-gfx] presentation interval mode {} -> {} vblank(s)", mode, interval);
   }
   uint32_t flags = (rex::memory::load_and_swap<uint32_t>(rex::memory::GuestPtr(base, device + 0x2E44)) >> 23) & 0x7F;
-  rex::CallFrame frame(ctx);
+  rex::ppc::CallFrame frame(ctx);
   frame.ctx.r3.u64 = (front & 0xFFFFF000u) | (interval << 8) | flags;
   sub_8250A518(frame, base);
   *rex::memory::GuestPtr(base, device + 0x2ABD) |= 0x10;

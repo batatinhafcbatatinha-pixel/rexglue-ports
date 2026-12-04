@@ -1,5 +1,5 @@
 // Xenos microcode -> HLSL SM5 translator. See xenos_hlsl.h for the binding model.
-// Instruction semantics follow rex/graphics/format/ucode.h (Xenia, BSD).
+// Instruction semantics follow rex/xenos/ucode.h (Xenia, BSD).
 
 #include "xenos_hlsl.h"
 
@@ -10,7 +10,7 @@
 #include <map>
 #include <set>
 
-#include <rex/graphics/format/ucode.h>
+#include <rex/xenos/ucode.h>
 
 namespace fs3gfx {
 

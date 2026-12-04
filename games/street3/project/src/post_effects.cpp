@@ -7,11 +7,11 @@
 // Pow +3632) as one shader constant: Brightness 0 leaves the bloom target black, so the
 // composite adds nothing. The value is zeroed for that call only and put back after it.
 // Not verified in game (static analysis only).
-#include "generated/default/fifastreet3_init.h"
+#include "generated/default/port_init.h"
 
 #include <cstdint>
 
-#include <rex/hook.h>
+#include <rex/ppc/hook.h>
 #include <rex/memory.h>
 
 #include "pc_game_info.h"

@@ -4,8 +4,8 @@
 // uncompressed 8-bit luminance DDS atlas.
 #include "pc_settings.h"
 
-#include <rex/cvar.h>
-#include <rex/logging.h>
+#include <rex/settings_registry.h>
+#include <rex/logging/log_category.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -131,7 +131,8 @@ bool LoadFontFile(const std::filesystem::path& root, const char* wanted, pcs::Th
 void LoadTheme(pcs::Theme& theme) {
   try {
     std::filesystem::path root;
-    auto cvar = rex::cvar::GetFlagByName("game_data_root");
+    auto setting = REX_SETTINGS().Find("title.game_root");
+    auto cvar = setting ? (*setting)->GetText() : std::string{};
     if (!cvar.empty()) root = std::filesystem::u8path(cvar);
     if (root.empty()) {
       if (const char* env = std::getenv("PCS_S3_ROOT"); env && *env)

@@ -11,8 +11,8 @@
 #include <cstdint>
 #include <memory>
 
-namespace rex::memory {
-class Memory;
+namespace rex::kernel {
+class GuestAddressSpace;
 }
 
 namespace fs3gfx {
@@ -53,7 +53,7 @@ class Renderer {
   static Renderer& Get();
 
   bool Initialize();
-  void AttachMemory(rex::memory::Memory* memory);
+  void AttachMemory(rex::kernel::GuestAddressSpace* memory);
   void SetGuestDevice(uint32_t device) { guest_device_ = device; }
   void Shutdown();
   bool ready() const;

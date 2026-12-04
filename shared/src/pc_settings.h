@@ -32,7 +32,7 @@ struct ID3D11ShaderResourceView;
 struct ID3D11RenderTargetView;
 struct IDXGISwapChain1;
 struct IDXGIAdapter1;
-namespace rex { struct RuntimeConfig; }
+
 
 namespace pcs {
 
@@ -193,7 +193,7 @@ using BackBufferFn = std::function<bool(ID3D11RenderTargetView** rtv, uint32_t* 
 void Configure(const GameInfo& info, bool sdk_flags = true);
 // Last thing in the app's OnPreSetup: lets the menu read every pad the SDK knows (PlayStation and
 // other non-XInput pads too), from the thread that polls for the game.
-void InstallPadTap(rex::RuntimeConfig& config);
+void InstallPadTap();
 const Settings& Get();
 
 // Boot-time values for the renderer.

@@ -30,11 +30,11 @@
 #endif /* PORT_GAME */
 #include <thread>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
-#include <rex/system/xtypes.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/types/status.h>
 
 #if PORT_GAME == PORT_GAME_STREET3
 #include "generated/default/fifastreet3_init.h"
@@ -689,7 +689,7 @@ REX_HOOK_RAW(sub_824D5DA0) {
       }
       SyncFromHardware(s);
       for (uint32_t i = 0; i < s.count(); i++) {
-        rex::CallFrame frame(ctx);
+        rex::ppc::CallFrame frame(ctx);
         frame.ctx.r3.u64 = s.object;
         frame.ctx.r4.u64 = i;
         sub_824D5990(frame, base);

@@ -23,10 +23,10 @@
 #include <cstring>
 #include <vector>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
-#include "generated/default/fifastreet3_init.h"
+#include "generated/default/port_init.h"
 
 namespace fs3_natives {
 namespace {

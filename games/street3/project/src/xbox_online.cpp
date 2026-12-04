@@ -43,16 +43,16 @@
 #include <string>
 #include <vector>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/memory.h>
-#include <rex/system/kernel_state.h>
+#include <rex/kernel/title_runtime.h>
 #include <rex/system/xam/app_manager.h>
 #include <rex/system/xevent.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/heap.h>
 #include <rex/system/xsocket.h>
 #include <rex/system/xthread.h>
-#include <rex/system/xtypes.h>
+#include <rex/kernel/types/status.h>
 
 #ifdef _WIN32
 #pragma comment(lib, "iphlpapi.lib")

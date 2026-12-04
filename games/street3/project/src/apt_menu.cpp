@@ -27,11 +27,11 @@
 #include <cstring>
 #include <initializer_list>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 #include <rex/memory.h>
-#include <rex/system/kernel_state.h>
-#include <rex/system/xmemory.h>
+#include <rex/kernel/title_runtime.h>
+#include <rex/kernel/heap.h>
 
 #include "pc_settings.h"
 
@@ -76,8 +76,8 @@ bool LogOn() {
 }
 
 uint32_t GuestAlloc(uint32_t size) {
-  uint32_t a = REX_KERNEL_MEMORY()->SystemHeapAlloc(size);
-  if (a) std::memset(rex::memory::GuestPtr(REX_KERNEL_MEMORY()->virtual_membase(), a), 0, size);
+  uint32_t a = REX_RUNTIME()->GetGuestHeap().SystemHeapAlloc(size);
+  if (a) std::memset(rex::memory::GuestPtr(REX_RUNTIME()->GetMembase().GetBase(), a), 0, size);
   return a;
 }
 
@@ -155,7 +155,7 @@ uint32_t InternString(PPCContext& parent, uint8_t* base, const char* text) {
   uint32_t mem = GuestAlloc(uint32_t(n + 1));
   if (!mem) return 0;
   std::memcpy(rex::memory::GuestPtr(base, mem), text, n + 1);
-  rex::CallFrame frame(parent);
+  rex::ppc::CallFrame frame(parent);
   return g_intern_string(frame, base, mem);
 }
 

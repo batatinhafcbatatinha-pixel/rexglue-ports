@@ -31,13 +31,13 @@
 #include <vector>
 #include <fstream>
 
-#include <rex/logging.h>
-#include <xxhash.h>
-#include <rex/system/xmemory.h>
-#include <rex/kernel/xboxkrnl/video.h>
-#include <rex/runtime.h>
-#include <rex/system/xvideo.h>
-#include <rex/ui/window.h>
+#include <rex/logging/log_category.h>
+#include <rex/hash.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/xboxkrnl.h>
+#include <rex/ui/ui_system.h>
+
+
 
 #include "pc_game_info.h"
 
@@ -385,7 +385,7 @@ struct Renderer::Impl {
   DrawProfile draw_profile;
   std::vector<uint32_t> index_scratch, index_scratch2;  // per-draw index lists, reused
   std::unordered_map<ID3D11Buffer*, std::vector<uint8_t>> uploaded;  // last contents per constant buffer
-  rex::memory::Memory* memory = nullptr;
+  rex::kernel::GuestAddressSpace* memory = nullptr;
   uint8_t* phys = nullptr;
 
   ComPtr<ID3D11Device1> dev;
@@ -1124,8 +1124,8 @@ struct Renderer::Impl {
     }
     // A write to the texture's pages is often to something else sharing them (game data next
     // to the texture): decode only when the texture's own bytes changed.
-    uint64_t content = XXH3_64bits(phys + e.base, e.base_bytes);
-    if (e.mip_bytes) content ^= XXH3_64bits(phys + e.mip, e.mip_bytes) * 0x9E3779B97F4A7C15ull;
+    uint64_t content = rex::HashXXH3({phys + e.base, e.base_bytes});
+    if (e.mip_bytes) content ^= rex::HashXXH3({phys + e.mip, e.mip_bytes}) * 0x9E3779B97F4A7C15ull;
     content |= 1;
     TexStats(e, content == e.content_hash);
     if (content == e.content_hash) return;
@@ -1760,7 +1760,7 @@ struct Renderer::Impl {
         const bool reset = ((d.reg(0x2205) >> 21) & 1) && (prim == 3 || prim == 6);
         const uint64_t key_parts[] = {cached_phys, call.count, uint64_t(cached_is32),
                                       reset ? uint64_t(d.reg(0x2103) & (cached_is32 ? 0xFFFFFFu : 0xFFFFu)) + 1 : 0};
-        auto& e = index_cache[XXH3_64bits(key_parts, sizeof(key_parts))];
+        auto& e = index_cache[rex::HashXXH3({reinterpret_cast<const uint8_t*>(key_parts), sizeof(key_parts)})];
         if (!e.dynamic && cached_phys < kPhysicalSize && cached_phys + cached_bytes <= kPhysicalSize) cached = &e;
       }
     }
@@ -2323,7 +2323,7 @@ struct Renderer::Impl {
     picture.srv = e->srv.Get();
     // The console's display scaler stretches the front buffer (e.g. 1024x600) to the video
     // mode: show it with the video mode's shape, not the buffer's.
-    rex::system::X_VIDEO_MODE mode;
+    rex::kernel::X_VIDEO_MODE mode;
     rex::kernel::xboxkrnl::VdQueryVideoMode(&mode);
     picture.width = mode.display_width ? float(mode.display_width) : 1280.0f;
     picture.height = mode.display_height ? float(mode.display_height) : 720.0f;
@@ -2354,8 +2354,7 @@ struct Renderer::Impl {
   // The swap chain on the SDK window, sized to its client area.
   bool EnsureSwapChain() {
     if (!hwnd) {
-      auto* runtime = rex::Runtime::instance();
-      if (auto* window = runtime ? runtime->display_window() : nullptr)
+      if (auto* window = REX_INTERFACE(rex::ui::IUISystem))
         hwnd = static_cast<HWND>(native_host::WindowHandle(window));
       if (!hwnd) return false;
     }
@@ -2412,10 +2411,10 @@ bool Renderer::Initialize() {
   return impl_->Init();
 }
 
-void Renderer::AttachMemory(rex::memory::Memory* memory) {
+void Renderer::AttachMemory(rex::kernel::GuestAddressSpace* memory) {
   std::lock_guard lock(impl_->mutex);
   impl_->memory = memory;
-  impl_->phys = memory->physical_membase();
+  impl_->phys = memory->GetPhysicalMembase();
   impl_->invalidation_handle = memory->RegisterPhysicalMemoryInvalidationCallback(&Impl::OnInvalidate, impl_.get());
 }
 

@@ -8,8 +8,8 @@
 #include <intrin.h>
 #endif
 
-#include <rex/logging.h>
-#include <rex/system/xmemory.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/heap.h>
 
 namespace m3audio {
 namespace {
@@ -70,7 +70,7 @@ void Write(void*, void*, uint32_t address, uint32_t bus_value) {
 }
 }
 
-bool InstallXmaCommands(rex::memory::Memory* memory) {
+bool InstallXmaCommands(rex::kernel::GuestAddressSpace* memory) {
   next_context = 0;
   lock_control = 0;
   for (auto& latch : command_latches) latch = 0;

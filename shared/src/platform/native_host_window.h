@@ -7,7 +7,7 @@
 #endif
 #include <windows.h>
 #include <filesystem>
-#include <rex/ui/window.h>
+#include <rex/ui/ui_system.h>
 #ifndef _WIN32
 #include <SDL3/SDL.h>
 #endif
@@ -16,10 +16,11 @@
 #endif
 
 namespace native_host {
-inline void* WindowHandle(rex::ui::Window* window) {
+inline void* WindowHandle(rex::ui::IUISystem* window) {
   if (!window) return nullptr;
 #ifdef _WIN32
-  return window->GetNativeWindowHandle();
+  auto native = window->GetNativeWindow();
+  return native ? native->window : nullptr;
 #else
   // The SDL3 window (DXVK native's SDL3 WSI and the macOS DXMT bridge take SDL_Window*): the game's only window.
   (void)window;

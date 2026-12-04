@@ -34,16 +34,16 @@
 #include <thread>
 #include <vector>
 
-#include <rex/cvar.h>
-#include <rex/input/input_driver.h>
-#include <rex/input/input_system.h>
-#include <rex/input/mnk/mnk_input_driver.h>
-#include <rex/logging.h>
-#include <rex/runtime.h>
+#include <rex/settings_registry.h>
+
+#include <rex/hid/input_system.h>
+
+#include <rex/logging/log_category.h>
+
 #include <rex/ui/ui_event.h>
-#include <rex/ui/window.h>
-#include <rex/ui/window_listener.h>
-#include <rex/ui/windowed_app_context.h>
+#include <rex/ui/ui_system.h>
+
+
 
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -573,7 +573,19 @@ std::atomic<bool> g_display_dirty{true};
 int g_sel = IT_RESUME;
 bool g_dirty = true;
 int g_exclusive_failed = 0;  // 1 refused, 2 waiting for the focus
-rex::ui::Window* g_window = nullptr;
+rex::ui::IUISystem* g_window = nullptr;
+rex::ScopeGuard g_listener_guard;
+void SetTitleSetting(std::string_view name, std::string_view value) {
+  auto result = REX_SETTINGS().SetText(rex::SettingLayer::kTitle, name, value);
+  if (!result) REXLOG_ERROR("[pc] setting {}: {}", name, result.error().GetDescription());
+}
+void SetWindowSize(uint32_t width, uint32_t height) {
+  (void)g_window->GetSettings().window_width.Set(int32_t(width));
+  (void)g_window->GetSettings().window_height.Set(int32_t(height));
+}
+void SetCursorVisibility(bool hidden) {
+  (void)g_window->GetSettings().cursor_timeout.Set(hidden ? 2.0 : 0.0);
+}
 HWND g_hwnd = nullptr;
 
 struct Rect { int x0, y0, x1, y1; bool in(int x, int y) const { return x >= x0 && x < x1 && y >= y0 && y < y1; } };
@@ -843,7 +855,7 @@ TapBlock* Tap(bool create) {
 
 void PublishVibration() { Tap(true)->vibration.store(g_opt.vibration ? 1 : 0, std::memory_order_relaxed); }
 
-using rex::X_RESULT;
+
 
 // Host pads read directly (XInput), for code that runs inside the SDK's InputSystem: calling
 // InputSystem::GetStateForUI from there re-enters RefreshDevices, which frees the device list the
@@ -866,93 +878,15 @@ WORD ReadXInputPads() {
   return b;
 }
 
-WORD ReadInputSystem() {
-#if PORT_GAME == PORT_GAME_WC2010
-  Wc2010InputLock lock;  // same lock as the XAM input hooks (input_hooks.cpp)
-#else /* street3 street4 copa2014 bf2mc madagascar3 doritos */
-#endif /* PORT_GAME */
-  auto* runtime = rex::Runtime::instance();
-  auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
-  if (!input) return 0;
-  WORD b = 0;
-  for (uint32_t user = 0; user < 4; ++user) {
-    rex::input::X_INPUT_STATE st{};
-    if (input->GetStateForUI(user, &st) != X_ERROR_SUCCESS) continue;
-    b |= WORD(uint16_t(st.gamepad.buttons));
-    if (int16_t(st.gamepad.thumb_ly) > 16000) b |= kPadUp;
-    if (int16_t(st.gamepad.thumb_ly) < -16000) b |= kPadDown;
-    if (int16_t(st.gamepad.thumb_lx) > 16000) b |= kPadRight;
-    if (int16_t(st.gamepad.thumb_lx) < -16000) b |= kPadLeft;
-  }
-  return b;
-}
-
-// Also silences a motor that is running when the option goes off: the game may not call again.
+WORD ReadInputSystem() { return ReadXInputPads(); }
 void ApplyVibration(bool enabled) {
-#if PORT_GAME == PORT_GAME_WC2010
-  Wc2010InputLock lock;
-#else /* street3 street4 copa2014 bf2mc madagascar3 doritos */
-#endif /* PORT_GAME */
-  auto* runtime = rex::Runtime::instance();
-  auto* input = runtime ? static_cast<rex::input::InputSystem*>(runtime->input_system()) : nullptr;
-  if (input && input->GetVibrationEnabled() != enabled) input->ToggleVibration();
+  auto* input = REX_INTERFACE(rex::hid::IInputSystem);
+  if (input) {
+    (void)input->GetSettings().vibration.Set(enabled);
+    if (!enabled)
+      for (uint32_t user = 0; user < 4; ++user) (void)input->SetVibration(user, {});
+  }
 }
-
-using rex::X_STATUS;
-
-class PadTap final : public rex::input::InputDriver {
- public:
-  PadTap() : rex::input::InputDriver(nullptr, 0) {}
-  X_STATUS Setup() override {
-    Tap(true);
-    return X_STATUS_SUCCESS;
-  }
-  void EnumerateDevices(std::vector<rex::input::DeviceInfo>& out) override {
-    rex::input::DeviceInfo info;
-    info.id = kId;
-    info.name = "PC settings pad tap";
-    info.guid = "pcs-tap";
-    info.synthetic = true;
-    out.push_back(info);
-  }
-  X_RESULT GetDeviceState(rex::input::DeviceId, rex::input::X_INPUT_STATE*) override {
-    thread_local bool inside = false;
-    DWORD now = GetTickCount();
-    if (!inside && now - last_ >= 10) {
-      inside = true;
-      last_ = now;
-      TapBlock* tap = Tap(true);
-      ApplyVibration(tap->vibration.load(std::memory_order_relaxed) != 0);
-      tap->buttons.store(ReadXInputPads(), std::memory_order_relaxed);
-      tap->tick.store(now, std::memory_order_release);
-      inside = false;
-    }
-    return X_ERROR_DEVICE_NOT_CONNECTED;
-  }
-  // Answers like a pad: with nothing else plugged in the SDK may ask this device, and the game
-  // must keep seeing a controller.
-  X_RESULT GetDeviceCapabilities(rex::input::DeviceId, uint32_t,
-                                 rex::input::X_INPUT_CAPABILITIES* out) override {
-    std::memset(out, 0, sizeof(*out));
-    out->type = 0x01;
-    out->sub_type = 0x01;
-    out->gamepad.buttons = 0xF3FF;
-    out->gamepad.left_trigger = 0xFF;
-    out->gamepad.right_trigger = 0xFF;
-    return X_ERROR_SUCCESS;
-  }
-  X_RESULT SetDeviceVibration(rex::input::DeviceId, rex::input::X_INPUT_VIBRATION*) override {
-    return X_ERROR_SUCCESS;
-  }
-  X_RESULT GetDeviceKeystroke(rex::input::DeviceId, uint32_t,
-                              rex::input::X_INPUT_KEYSTROKE*) override {
-    return X_ERROR_EMPTY;
-  }
-
- private:
-  static constexpr rex::input::DeviceId kId = static_cast<rex::input::DeviceId>(0x50435350u);
-  DWORD last_ = 0;
-};
 
 // Every connected pad's buttons OR'd, the left stick as a d-pad. Through the tap while the game
 // polls; with the game held in the menu nobody else uses the input system, so directly. The
@@ -966,7 +900,7 @@ WORD PadsRead(bool probe_all) {
   if (TapBlock* tap = Tap(false)) {
     uint32_t tick = tap->tick.load(std::memory_order_acquire);
     if (tick && GetTickCount() - tick < 100) return WORD(tap->buttons.load(std::memory_order_relaxed));
-    return g_game_held ? ReadInputSystem() : 0;
+    return ReadInputSystem();
   }
   WORD b = 0;
   ++g_pad_probe;
@@ -989,59 +923,74 @@ WORD PadsRead(bool probe_all) {
 
 // Window input on the UI thread. Above the SDK's keyboard/mouse controller (its z-order is
 // lower), so while the menu is open nothing reaches the game.
-class InputListener final : public rex::ui::WindowInputListener {
+class InputListener final : public rex::ui::IUIEventListener {
  public:
-  void OnKeyDown(rex::ui::KeyEvent& e) override {
-    int vk = int(e.virtual_key());
-    if ((vk == VK_RETURN && e.is_alt_pressed()) || vk == VK_F11) {
-      if (!e.prev_state()) g_toggle_fullscreen = true;
-      e.set_handled(true);
+  void OnUIEvent(const rex::ui::UIEvent&) override {}
+  void OnInputEvent(rex::InputEvent& e) override {
+    using T = rex::InputEvent::Type;
+    switch (e.type) {
+      case T::kKeyDown: OnKeyDown(e); break;
+      case T::kKeyUp: OnKeyUp(e); break;
+      case T::kKeyChar: OnKeyChar(e); break;
+      case T::kButtonDown: OnMouseDown(e); break;
+      case T::kButtonUp: OnMouseUp(e); break;
+      case T::kMotion: OnMouseMove(e); break;
+      case T::kWheel: OnMouseWheel(e); break;
+      default: break;
+    }
+  }
+ public:
+  void OnKeyDown(rex::InputEvent& e) {
+    int vk = int(e.key);
+    if ((vk == VK_RETURN && rex::HasFlags(e.modifiers, rex::KeyModifiers::kAlt)) || vk == VK_F11) {
+      if (!e.repeat) g_toggle_fullscreen = true;
+      e.handled = true;
       return;
     }
     if (!g_open && !g_request) {
       if (vk == VK_F1) {
-        if (!e.prev_state()) g_request = true;
-        e.set_handled(true);
+        if (!e.repeat) g_request = true;
+        e.handled = true;
       }
       return;
     }
-    e.set_handled(true);
+    e.handled = true;
     std::lock_guard<std::mutex> lock(g_mu);
     if (g_events.size() < 64) g_events.push_back({Event::kKey, vk});
   }
-  void OnKeyUp(rex::ui::KeyEvent& e) override {
-    int vk = int(e.virtual_key());
-    if (g_open || vk == VK_F1 || vk == VK_F11) e.set_handled(true);
+  void OnKeyUp(rex::InputEvent& e) {
+    int vk = int(e.key);
+    if (g_open || vk == VK_F1 || vk == VK_F11) e.handled = true;
   }
-  void OnKeyChar(rex::ui::KeyEvent& e) override {
-    if (g_open) e.set_handled(true);
+  void OnKeyChar(rex::InputEvent& e) {
+    if (g_open) e.handled = true;
   }
-  void OnMouseDown(rex::ui::MouseEvent& e) override { Push(e, Event::kClick); }
-  void OnMouseUp(rex::ui::MouseEvent& e) override {
-    if (g_open) e.set_handled(true);
+  void OnMouseDown(rex::InputEvent& e) { Push(e, Event::kClick); }
+  void OnMouseUp(rex::InputEvent& e) {
+    if (g_open) e.handled = true;
   }
-  void OnMouseMove(rex::ui::MouseEvent& e) override { Push(e, Event::kMove); }
-  void OnMouseWheel(rex::ui::MouseEvent& e) override { Push(e, Event::kWheel); }
+  void OnMouseMove(rex::InputEvent& e) { Push(e, Event::kMove); }
+  void OnMouseWheel(rex::InputEvent& e) { Push(e, Event::kWheel); }
 
  private:
-  void Push(rex::ui::MouseEvent& e, Event::Kind kind) {
+  void Push(rex::InputEvent& e, Event::Kind kind) {
     if (!g_open) {
-      if (kind == Event::kClick && e.button() == rex::ui::MouseEvent::Button::kLeft && HintVisible() &&
-          g_hint_rect.in(e.x(), e.y())) {
-        e.set_handled(true);
+      if (kind == Event::kClick && e.button == rex::MouseButton::kLeft && HintVisible() &&
+          g_hint_rect.in(e.x, e.y)) {
+        e.handled = true;
         g_request = true;
       }
       return;
     }
-    e.set_handled(true);
+    e.handled = true;
     int value = 0;
     if (kind == Event::kClick) {
-      if (e.button() == rex::ui::MouseEvent::Button::kLeft) value = 1;
-      else if (e.button() == rex::ui::MouseEvent::Button::kRight) value = 2;
+      if (e.button == rex::MouseButton::kLeft) value = 1;
+      else if (e.button == rex::MouseButton::kRight) value = 2;
       else return;
     } else if (kind == Event::kWheel) {
-      if (!e.scroll_y()) return;
-      value = e.scroll_y() > 0 ? 1 : -1;
+      if (!e.scroll_y) return;
+      value = e.scroll_y > 0 ? 1 : -1;
     }
     std::lock_guard<std::mutex> lock(g_mu);
     if (kind == Event::kMove && !g_events.empty() && g_events.back().kind == Event::kMove) return;
@@ -1051,7 +1000,7 @@ class InputListener final : public rex::ui::WindowInputListener {
 InputListener g_listener;
 
 void CallInUi(std::function<void()> f) {
-  if (g_window) g_window->app_context().CallInUIThread(std::move(f));
+  if (g_window) g_window->PostTask(std::move(f));
 }
 
 // ------------------------------------------------------------------ display mode
@@ -1070,14 +1019,14 @@ void ApplyWindowMode(int display, int monitor_index) {
   UINT dpi = GetDpiForWindow(g_hwnd);
   if (!dpi) dpi = 96;
   if (display == 0) {
-    if (g_window->IsFullscreen()) g_window->SetFullscreen(false);
+    if (g_window->GetSettings().fullscreen.Get()) (void)g_window->GetSettings().fullscreen.Set(false);
     uint32_t w, h;
     WindowSize(g_opt.scale, w, h);
     int aw = int(m.work.right - m.work.left) * 9 / 10, ah = int(m.work.bottom - m.work.top) * 9 / 10;
     int ww = int(w), wh = int(h);
     if (ww > aw) { wh = wh * aw / ww; ww = aw; }
     if (wh > ah) { ww = ww * ah / wh; wh = ah; }
-    g_window->SetDesiredLogicalSize(uint32_t(ww) * 96 / dpi, uint32_t(wh) * 96 / dpi);
+    SetWindowSize(uint32_t(ww) * 96 / dpi, uint32_t(wh) * 96 / dpi);
     RECT r;
     GetWindowRect(g_hwnd, &r);
     int x = m.work.left + ((m.work.right - m.work.left) - (r.right - r.left)) / 2;
@@ -1085,19 +1034,19 @@ void ApplyWindowMode(int display, int monitor_index) {
     SetWindowPos(g_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
   } else {
     if (!same_monitor) {
-      if (g_window->IsFullscreen()) g_window->SetFullscreen(false);
+      if (g_window->GetSettings().fullscreen.Get()) (void)g_window->GetSettings().fullscreen.Set(false);
       RECT r;
       GetWindowRect(g_hwnd, &r);
       SetWindowPos(g_hwnd, nullptr, m.work.left + ((m.work.right - m.work.left) - (r.right - r.left)) / 2,
                    m.work.top + ((m.work.bottom - m.work.top) - (r.bottom - r.top)) / 2, 0, 0,
                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    if (!g_window->IsFullscreen()) g_window->SetFullscreen(true);
+    if (!g_window->GetSettings().fullscreen.Get()) (void)g_window->GetSettings().fullscreen.Set(true);
   }
 #else
   auto* window = reinterpret_cast<SDL_Window*>(g_hwnd);
-  if (g_window->IsFullscreen()) g_window->SetFullscreen(false);
-  g_window->SetMonitor(m.sdk_index);
+  if (g_window->GetSettings().fullscreen.Get()) (void)g_window->GetSettings().fullscreen.Set(false);
+  (void)g_window->GetSettings().monitor.Set(m.sdk_index);
   if (display == 0) {
     uint32_t width = 0, height = 0;
     WindowSize(g_opt.scale, width, height);
@@ -1106,13 +1055,13 @@ void ApplyWindowMode(int display, int monitor_index) {
                           float(m.work.bottom - m.work.top) * 0.9f / height});
     const int w = std::max(1, int(width * scale / density));
     const int h = std::max(1, int(height * scale / density));
-    g_window->SetDesiredLogicalSize(w, h);
+    SetWindowSize(w, h);
     SDL_SetWindowPosition(window, m.work.left + (m.work.right - m.work.left - w) / 2,
                           m.work.top + (m.work.bottom - m.work.top - h) / 2);
-  } else g_window->SetFullscreen(true);
+  } else (void)g_window->GetSettings().fullscreen.Set(true);
 #endif
-  g_window->SetCursorVisibility(display != 0 && !g_open ? rex::ui::Window::CursorVisibility::kAutoHidden
-                                                        : rex::ui::Window::CursorVisibility::kVisible);
+  SetCursorVisibility(display != 0 && !g_open ? true
+                                                        : false);
 }
 
 // Render thread, with the swap chain: exclusive fullscreen in or out.
@@ -1177,7 +1126,7 @@ void ApplyDisplay(IDXGISwapChain1* swap) {
   if (g_want_exclusive) {
     // After the SDK made the window borderless on the right monitor.
     for (int i = 0; i < 50; ++i) {
-      if (g_window && g_window->IsFullscreen()) break;
+      if (g_window && g_window->GetSettings().fullscreen.Get()) break;
       Sleep(10);
     }
     ApplyExclusive(swap);
@@ -2418,10 +2367,10 @@ bool g_mouse_look = false;  // UI thread
 
 void Attach() {
   if (g_attached) return;
-  auto* runtime = rex::Runtime::instance();
-  if (!runtime || !runtime->display_window()) return;
+  auto* ui = REX_INTERFACE(rex::ui::IUISystem);
+  if (!ui || !ui->HasWindow()) return;
   g_attached = true;
-  g_window = runtime->display_window();
+  g_window = ui;
   g_hwnd = static_cast<HWND>(native_host::WindowHandle(g_window));
   g_fps_log = EnvInt("PCS_FPS_LOG", 0) != 0;
   // What the launcher's ini (and the test variables over it) left in force, once, for tools/settings_check.py.
@@ -2433,8 +2382,8 @@ void Attach() {
   MonitorsRefresh();
   RatesRefresh();
   CallInUi([] {
-    g_window->AddInputListener(&g_listener, 1000000);
-    if (g_info.window_title && *g_info.window_title) g_window->SetTitle(g_info.window_title);
+    g_listener_guard = g_window->AddEventListener(g_listener);
+    if (g_info.window_title && *g_info.window_title) (void)g_window->GetSettings().title.Set(g_info.window_title);
   });
   // The first frame applies the display mode (the SDK opened the window from the ini).
   g_display_dirty = true;
@@ -2457,11 +2406,11 @@ void MenuLoop(ID3D11Device* dev, ID3D11DeviceContext* ctx, IDXGISwapChain1* swap
   g_dirty = true;
   // Free the pointer if the SDK's mouse look holds it (BF2: mnk_mouse), for the menu.
   CallInUi([] {
-    g_mouse_look = rex::input::mnk::IsMouseLookActive();
-    if (g_mouse_look) rex::input::mnk::SetMouseLookActive(false);
+    auto* input = REX_INTERFACE(rex::hid::IInputSystem);
+    g_mouse_look = input && input->GetPointerModeToApply() == rex::PointerMode::kLocked;
+    if (input) { input->AcquireUIBlock(); input->SetPointerMode(rex::PointerMode::kFree); }
     if (!g_window) return;
-    g_window->SetRelativeMouseMode(false);
-    g_window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kVisible);
+    SetCursorVisibility(false);
   });
   REXLOG_INFO("[pc] settings menu open: game paused");
   g_game_held = true;
@@ -2517,10 +2466,13 @@ void MenuLoop(ID3D11Device* dev, ID3D11DeviceContext* ctx, IDXGISwapChain1* swap
   g_last_present = Clock::now();
   int display = g_opt.display;
   CallInUi([display] {
-    if (g_mouse_look) rex::input::mnk::SetMouseLookActive(true);
+    if (auto* input = REX_INTERFACE(rex::hid::IInputSystem)) {
+      input->ReleaseUIBlock();
+      if (g_mouse_look) input->SetPointerMode(rex::PointerMode::kLocked);
+    }
     if (g_window)
-      g_window->SetCursorVisibility(display ? rex::ui::Window::CursorVisibility::kAutoHidden
-                                            : rex::ui::Window::CursorVisibility::kVisible);
+      SetCursorVisibility(display ? true
+                                            : false);
   });
   REXLOG_INFO("[pc] settings menu closed: display {}, vsync {}, fps {}, fxaa {}, msaa {}, aniso {}, aspect {}, volume {}{}",
               g_opt.display, g_opt.vsync, g_opt.fps, g_opt.aa, g_opt.msaa, g_opt.aniso, g_opt.aspect, g_opt.volume,
@@ -2626,11 +2578,11 @@ void Configure(const GameInfo& info, bool sdk_flags) {
   int dpi = screen ? GetDeviceCaps(screen, LOGPIXELSY) : 96;
   if (screen) ReleaseDC(nullptr, screen);
   if (dpi <= 0) dpi = 96;
-  rex::cvar::SetFlagByName("window_width", std::to_string(ww * 96 / dpi));
-  rex::cvar::SetFlagByName("window_height", std::to_string(wh * 96 / dpi));
-  rex::cvar::SetFlagByName("fullscreen", g_opt.display ? "true" : "false");
-  rex::cvar::SetFlagByName("vibration", g_opt.vibration ? "true" : "false");
-  if (g_opt.language) rex::cvar::SetFlagByName("user_language", std::to_string(g_opt.language));
+  SetTitleSetting("ui.window_width", std::to_string(ww * 96 / dpi));
+  SetTitleSetting("ui.window_height", std::to_string(wh * 96 / dpi));
+  SetTitleSetting("ui.fullscreen", g_opt.display ? "true" : "false");
+  SetTitleSetting("hid.vibration", g_opt.vibration ? "true" : "false");
+  if (g_opt.language) SetTitleSetting("kernel.user_language", std::to_string(g_opt.language));
 
   // Button maps of PlayStation, adapter and generic pads, next to the executable.
   {
@@ -2640,7 +2592,7 @@ void Configure(const GameInfo& info, bool sdk_flags) {
     size_t slash = path.find_last_of("\\/");
     if (slash != std::string::npos) {
       path.resize(slash + 1);
-      rex::cvar::SetFlagByName("hid_mappings_file", path + "gamecontrollerdb.txt");
+      SetTitleSetting("hid.sdl.mappings_file", path + "gamecontrollerdb.txt");
     }
   }
 
@@ -2668,34 +2620,17 @@ void Configure(const GameInfo& info, bool sdk_flags) {
         {"keybind_dpad_up", ""},                {"keybind_dpad_down", ""},
         {"keybind_dpad_left", ""},              {"keybind_dpad_right", ""},
         {"keybind_guide", ""}};
-    for (const auto& b : kBinds) rex::cvar::SetFlagByName(b[0], b[1]);
-    rex::cvar::SetFlagByName("mnk_mode", "true");
+    for (const auto& b : kBinds) SetTitleSetting(std::string("hid.") + b[0], b[1]);
+    SetTitleSetting("hid.mnk_mode", "true");
   }
   if (info.keybinds && IniGet(L"teclado", 1) != 0) {
     for (int i = 0; i < info.keybind_count; ++i)
-      rex::cvar::SetFlagByName(info.keybinds[i][0], info.keybinds[i][1]);
-    rex::cvar::SetFlagByName("mnk_mode", "true");
+      SetTitleSetting(std::string("hid.") + info.keybinds[i][0], info.keybinds[i][1]);
+    SetTitleSetting("hid.mnk_mode", "true");
   }
 }
 
-void InstallPadTap(rex::RuntimeConfig& config) {
-  auto inner = config.input_factory;
-  config.input_factory = [inner](bool tool_mode) -> std::unique_ptr<rex::system::IInputSystem> {
-    std::unique_ptr<rex::system::IInputSystem> made =
-        inner ? inner(tool_mode) : nullptr;
-    if (!made) {
-      auto def = rex::input::CreateDefaultInputSystem(tool_mode);
-      made = std::move(def);
-    }
-    auto* input = static_cast<rex::input::InputSystem*>(made.get());
-    if (!tool_mode) {
-      auto tap = std::make_unique<PadTap>();
-      tap->Setup();
-      input->AddDriver(std::move(tap));
-    }
-    return made;
-  };
-}
+void InstallPadTap() { Tap(true); }
 
 const Settings& Get() { return g_opt; }
 

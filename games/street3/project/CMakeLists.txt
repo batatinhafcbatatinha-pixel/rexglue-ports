@@ -1,9 +1,5 @@
-# fifastreet3 - ReXGlue Recompiled Project
-#
-# SDK boilerplate lives in generated/rexglue.cmake.
-
 cmake_minimum_required(VERSION 3.25)
-project(fifastreet3 LANGUAGES CXX)
+project(game LANGUAGES CXX)
 # Native layers shared by the ports (../../../shared).
 set(PORTS_SHARED "${CMAKE_CURRENT_SOURCE_DIR}/../../../shared" CACHE PATH
     "Native layers shared by the ports (tools/build_local.py passes it when it builds a copy of project/)")
@@ -19,10 +15,11 @@ set(PORT_INPUT_DIR "${PORTS_SHARED}/../third_party/port_input")
 include_directories(${PORT_INPUT_DIR})
 set_source_files_properties(${PORT_INPUT_DIR}/port_input.c PROPERTIES LANGUAGE CXX)
 
-include(generated/rexglue.cmake)
+find_package(rexglue 0.12 REQUIRED)
+rexglue_project(port)
 
 # Sources
-set(FIFASTREET3_SOURCES
+set(PORT_SOURCES
     src/main.cpp
     ${PORTS_SHARED}/src/pc_settings.cpp
     src/pc_theme.cpp
@@ -44,23 +41,23 @@ set(FIFASTREET3_SOURCES
 )
 
 if(WIN32)
-    add_executable(fifastreet3 WIN32 ${FIFASTREET3_SOURCES})
+    add_executable(game WIN32 ${PORT_SOURCES})
 else()
-    add_executable(fifastreet3 ${FIFASTREET3_SOURCES})
+    add_executable(game ${PORT_SOURCES})
 endif()
 
-rexglue_setup_target(fifastreet3)
-target_link_libraries(fifastreet3 PRIVATE rex::xxhash rex::libavcodec rex::libavutil)
+rexglue_setup_target(game)
+target_link_libraries(game PRIVATE rex::xxhash rex::libavcodec rex::libavutil)
 if(WIN32)
-    target_link_libraries(fifastreet3 PRIVATE d3d11 dxgi)
+    target_link_libraries(game PRIVATE d3d11 dxgi)
 endif()
 # Public headers of the SDK's FFmpeg build (LGPL 2.1, see third_party/ffmpeg) for the XMA decoder.
-target_include_directories(fifastreet3 PRIVATE third_party/ffmpeg/include)
+target_include_directories(game PRIVATE third_party/ffmpeg/include)
 
 # Offline check of the Xenos -> HLSL translator (compiles the extracted shaders with FXC).
 if(WIN32)
     add_executable(fs3_shader_test tools/shader_test.cpp src/native/xenos_hlsl.cpp)
-    target_link_libraries(fs3_shader_test PRIVATE rex::runtime)
+    target_link_libraries(fs3_shader_test PRIVATE rex::sdk)
 endif()
 
 # Vulkan option of the settings menu: DXVK's d3d11.dll/dxgi.dll in vulkan\ next to the
@@ -68,21 +65,21 @@ endif()
 set(DXVK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party/dxvk-3.1.1" CACHE PATH
     "DXVK release for Windows (x64/d3d11.dll, x64/dxgi.dll, LICENSE)")
 if(WIN32 AND EXISTS "${DXVK_DIR}/x64/d3d11.dll")
-    add_custom_command(TARGET fifastreet3 POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:fifastreet3>/vulkan"
+    add_custom_command(TARGET game POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:game>/vulkan"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/x64/d3d11.dll" "${DXVK_DIR}/x64/dxgi.dll"
-                "$<TARGET_FILE_DIR:fifastreet3>/vulkan/")
+                "$<TARGET_FILE_DIR:game>/vulkan/")
     if(EXISTS "${DXVK_DIR}/LICENSE")
-        add_custom_command(TARGET fifastreet3 POST_BUILD
+        add_custom_command(TARGET game POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DXVK_DIR}/LICENSE"
-                    "$<TARGET_FILE_DIR:fifastreet3>/vulkan/LICENSE.dxvk.txt")
+                    "$<TARGET_FILE_DIR:game>/vulkan/LICENSE.dxvk.txt")
     endif()
 endif()
 
 # Native HLSL compiler for Linux (no Windows compiler DLL).
 include(${PORTS_SHARED}/src/platform/native_shader_compiler.cmake)
 if(TARGET native_shader_compiler)
-    foreach(_native_target IN ITEMS fifastreet3)
+    foreach(_native_target IN ITEMS game)
         if(TARGET ${_native_target})
             target_link_libraries(${_native_target} PRIVATE native_shader_compiler)
         endif()

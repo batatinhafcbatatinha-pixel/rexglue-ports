@@ -29,17 +29,12 @@
 #include <cstdint>
 #include <mutex>
 
-#include <rex/system/interfaces/audio.h>
-#include <rex/system/xobject.h>
+#include <rex/guest.h>
+#include <rex/kernel/heap.h>
+#include <rex/kernel/types/status.h>
+
 
 struct SDL_AudioStream;
-
-namespace rex::runtime {
-class FunctionDispatcher;
-}
-namespace rex::system {
-class XHostThread;
-}
 
 #if PORT_GAME == PORT_GAME_STREET3
 namespace fs3audio {
@@ -50,18 +45,18 @@ namespace m3audio {
 #endif /* PORT_GAME */
 using rex::X_STATUS;
 
-class NativeAudioSystem final : public rex::system::IAudioSystem {
+class NativeAudioSystem final {
  public:
   static constexpr uint32_t kMaxClients = 8;
   static constexpr uint32_t kFrameSamples = 256;  // per channel
   static constexpr uint32_t kFrameChannels = 6;
   static constexpr uint32_t kSampleRate = 48000;
 
-  explicit NativeAudioSystem(rex::runtime::FunctionDispatcher* dispatcher);
-  ~NativeAudioSystem() override;
+  explicit NativeAudioSystem(rex::kernel::GuestAddressSpace* memory);
+  ~NativeAudioSystem();
 
-  X_STATUS Setup(rex::system::KernelState* kernel_state) override;
-  void Shutdown() override;
+  rex::Result<void> Setup(rex::IGuestInterrupts& interrupts);
+  void Shutdown();
 
   // Render driver client API (XAudioRegisterRenderDriverClient & co.).
   X_STATUS RegisterClient(uint32_t callback, uint32_t callback_arg, uint32_t* out_index);
@@ -84,8 +79,7 @@ class NativeAudioSystem final : public rex::system::IAudioSystem {
   bool OpenDevice();
   uint32_t QueuedFrames(const Client& c) const;
 
-  rex::runtime::FunctionDispatcher* dispatcher_;
-  rex::system::KernelState* kernel_state_ = nullptr;
+  rex::kernel::GuestAddressSpace* memory_;
   uint32_t device_ = 0;
   uint32_t device_channels_ = 2;
   bool sdl_audio_ = false;
@@ -99,7 +93,7 @@ class NativeAudioSystem final : public rex::system::IAudioSystem {
 #else /* bf2mc madagascar3 doritos */
   std::atomic<uint32_t> peak_{0};  // max |sample| * 32767 since the last log line
 #endif /* PORT_GAME */
-  rex::system::object_ref<rex::system::XHostThread> worker_;
+  rex::ScopeGuard worker_;
 };
 
 // The single instance (created by the app's audio factory).

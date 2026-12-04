@@ -7,8 +7,8 @@
 #include <map>
 #include <mutex>
 
-#include <rex/hook.h>
-#include <rex/logging.h>
+#include <rex/ppc/hook.h>
+#include <rex/logging/log_category.h>
 
 REX_EXTERN(__imp__sub_8247F238);
 

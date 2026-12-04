@@ -30,8 +30,8 @@
 #endif /* PORT_GAME */
 #include <vector>
 
-#include <rex/logging.h>
-#include <rex/system/xmemory.h>
+#include <rex/logging/log_category.h>
+#include <rex/kernel/heap.h>
 
 extern "C" {
 #include "libavcodec/avcodec.h"
@@ -206,7 +206,7 @@ std::atomic<uint32_t> g_kicks{0}, g_frames{0}, g_failed{0}, g_blocks{0}, g_no_ou
 }
 
 struct XmaEngine::Impl {
-  rex::memory::Memory* memory = nullptr;
+  rex::kernel::GuestAddressSpace* memory = nullptr;
   uint32_t array_virtual = 0, array_physical = 0;
   std::array<DecoderState, kContextCount> states;
   std::mutex alloc_lock;
@@ -665,7 +665,7 @@ XmaEngine& XmaEngine::Get() {
 XmaEngine::XmaEngine() : impl_(std::make_unique<Impl>()) {}
 XmaEngine::~XmaEngine() = default;
 
-bool XmaEngine::Initialize(rex::memory::Memory* memory) {
+bool XmaEngine::Initialize(rex::kernel::GuestAddressSpace* memory) {
   if (impl_->memory) return true;
   const AVCodec* codec = avcodec_find_decoder(AV_CODEC_ID_XMAFRAMES);
   if (!codec) {
@@ -674,7 +674,7 @@ bool XmaEngine::Initialize(rex::memory::Memory* memory) {
   }
   // The decoder reads contexts by physical address and the XDK computes indices from it, so the
   // array lives in physical memory like the hardware's.
-  uint32_t array = memory->SystemHeapAlloc(kContextCount * kContextSize, 256, rex::memory::kSystemHeapPhysical);
+  uint32_t array = memory->SystemHeapAlloc(kContextCount * kContextSize, 256, rex::kernel::kSystemHeapPhysical);
   if (!array) {
     REXLOG_ERROR("[native-xma] unable to allocate the context array");
     return false;

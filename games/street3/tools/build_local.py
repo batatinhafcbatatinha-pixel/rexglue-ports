@@ -81,26 +81,17 @@ def prepare_sdk(local, sdk_dir):
     if sdk_dir:
         prefix = sdk_dir.resolve()
     else:
-        prefix = local / 'sdk' / SDK['folder']
+        prefix = local / 'sdk' / '0.12.0' / SDK['folder']
         if not (prefix / 'bin').is_dir():
             archive = download(SDK['url'], local / 'downloads' / Path(SDK['url']).name, SDK['sha256'])
             with zipfile.ZipFile(archive) as bundle:
-                bundle.extractall(local / 'sdk')
+                bundle.extractall(prefix.parent)
     if os.name != 'nt':
         tool = prefix / 'bin/rexglue'
         if tool.is_file():
             tool.chmod(tool.stat().st_mode | 0o111)
     if not (prefix / 'lib/cmake/rexglue').is_dir():
         raise ValueError(f'{prefix} is not a ReXGlue SDK install (lib/cmake/rexglue missing)')
-    # Keep host floating-point exceptions masked when the guest writes FPSCR (see patches/).
-    for patch in SDK.get('patches', []):
-        header = prefix / patch['file']
-        text = header.read_text(encoding='utf-8')
-        if patch['new'] not in text:
-            if patch['old'] not in text:
-                raise ValueError(f'Unexpected SDK version: cannot apply {patch["name"]} to {header}')
-            header.write_text(text.replace(patch['old'], patch['new'], 1), encoding='utf-8')
-            print('Applied SDK patch', patch['name'])
     return prefix
 
 
