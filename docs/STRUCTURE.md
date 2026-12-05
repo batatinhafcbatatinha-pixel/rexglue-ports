@@ -27,7 +27,7 @@ Where things are in this repository and where to change what. Ports are built ag
 | `shared/src/pc_settings.cpp` | The PC settings menu (F1), its INI file, volume, vibration (`ApplyVibration`), frame limit. | A launcher or menu option is added. |
 | `shared/src/pc_font.cpp`, `lzx_mspack.h` | The menu font decoded from the game's own archive; LZX through libmspack (static library from the SDK 0.10.1 package). | Font loading. |
 | `shared/src/xxh_compat.h` | `XXH3_64bits` over `rex::HashXXH3` (SDK 0.12 has no xxhash target). | — |
-| `shared/src/script_input.h` | The scripted input driver for tests (`<PORT>_INPUT` file). | Test input. |
+| `shared/src/script_input.h` | The scripted input driver for tests (`<PORT>_INPUT` file); with a script loaded, `native_port_app.h` sets `hid.shared_pads` so the scripted pad plays as the signed-in user 0. | Test input. |
 | `shared/src/native_gpu/native_port_app.h` | The title app of every port: drivers module (graphics `native`, input `script`), PC settings, `game` folder. A port's `port_app.h` defines `PORT_SCRIPT_INPUT_ENV`, and optionally `PORT_GRAPHICS_DRIVER` (another driver type, such as `native_d3d::GraphicsDriver`) and `PORT_REGISTER_SETTINGS`, before including it. | Startup settings shared by all ports. |
 
 ## SDK 0.12 rules learned in the migration

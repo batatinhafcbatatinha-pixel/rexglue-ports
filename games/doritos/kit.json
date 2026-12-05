@@ -1,6 +1,6 @@
 {
-  "repo": "doritos-pc",
-  "game": "Doritos Crash Course",
+  "repo": "rexglue-ports",
+  "game": "this port's game",
   "revision": "Xbox 360 XBLA",
   "required_files": {
     "default.xex": "6c4fa5a12ef2ad51db4809d5d654b487300a1ace06c2cdf6cb14258fd273dfc1"

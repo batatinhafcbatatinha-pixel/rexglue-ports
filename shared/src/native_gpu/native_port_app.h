@@ -63,8 +63,13 @@ class PortApp final : public rex::app::TitleApp {
 #endif
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "gpu.driver", "native"));
     REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "apu.driver", "none"));
-    if (const char* path = std::getenv(PORT_SCRIPT_INPUT_ENV); path && *path)
+    if (const char* path = std::getenv(PORT_SCRIPT_INPUT_ENV); path && *path) {
       REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "hid.drivers", "sdl3,script"));
+      // The scripted pad plays as user 0, the only signed-in profile: since SDK 0.12 a pad takes the
+      // next free user, so with a real pad on slot 0 the script would play as user 1 and the game
+      // stops at its sign-in prompt.
+      REX_TRY_VOID(settings.SetText(rex::SettingLayer::kTitle, "hid.shared_pads", "true"));
+    }
     // The game's files in a "game" folder beside the executable, as the launcher installs them;
     // --game_data_root (a later layer) still wins.
     std::error_code ec;
